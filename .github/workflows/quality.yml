@@ -2,23 +2,27 @@ name: Code quality
 
 on:
   push:
-    branches:
-      - main
-      - feature/**
-      - ci/**
+    branches: [main, "feature/**", "ci/**"]
   pull_request:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
-    name: Format, lint, and test
-    runs-on: ubuntu-latest
+    name: Format, lint, and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -29,11 +33,13 @@ jobs:
           components: clippy, rustfmt
 
       - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes pkg-config libxkbcommon-dev
 
       - name: Check formatting
+        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
