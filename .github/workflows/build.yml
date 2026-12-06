@@ -16,10 +16,110 @@ concurrency:
 
 env:
   CARGO_DEB_VERSION: "3.8.0"
+  PACKAGE_NAME: gologah
 
 jobs:
+  check-version:
+    name: Check version bump
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      should_build: ${{ steps.version.outputs.should_build }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Compare version with the previous state
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          # Version of [package] in Cargo.toml, read from the given revision.
+          toml_version() {
+            git show "$1:Cargo.toml" | awk '
+              /^\[/ { in_package = ($0 == "[package]") }
+              in_package && /^version[[:space:]]*=/ {
+                gsub(/^[^"]*"|".*$/, ""); print; exit
+              }'
+          }
+
+          # Version of this package in Cargo.lock, read from the given revision.
+          lock_version() {
+            git show "$1:Cargo.lock" | awk -v name="$PACKAGE_NAME" '
+              $0 == "name = \"" name "\"" { found = 1; next }
+              found && /^version[[:space:]]*=/ {
+                gsub(/^[^"]*"|".*$/, ""); print; exit
+              }'
+          }
+
+          current_toml="$(toml_version HEAD)"
+          current_lock="$(lock_version HEAD)"
+
+          if [[ -z "$current_toml" || -z "$current_lock" ]]; then
+            echo "::error::Could not read the version from Cargo.toml or Cargo.lock"
+            exit 1
+          fi
+          if [[ "$current_toml" != "$current_lock" ]]; then
+            echo "::error::Cargo.toml ($current_toml) and Cargo.lock ($current_lock) versions differ. Run 'cargo update --workspace' and commit Cargo.lock."
+            exit 1
+          fi
+
+          echo "version=$current_toml" >> "$GITHUB_OUTPUT"
+
+          # Manual runs always build.
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "Manual run: building version $current_toml."
+            exit 0
+          fi
+
+          # Pick the revision to compare against.
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            previous="$BASE_SHA"
+          elif [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
+            && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            previous="$BEFORE_SHA"
+          else
+            # New branch or rewritten history: compare with the default branch.
+            previous="origin/$DEFAULT_BRANCH"
+          fi
+
+          if ! git rev-parse --verify --quiet "$previous^{commit}" >/dev/null; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "No previous revision to compare with ($previous). Building."
+            exit 0
+          fi
+
+          previous_toml="$(toml_version "$previous")"
+          previous_lock="$(lock_version "$previous")"
+
+          if [[ "$current_toml" != "$previous_toml" && "$current_lock" != "$previous_lock" ]]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "Version changed: $previous_toml -> $current_toml. Building."
+          else
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "Version is still $current_toml (compared with ${previous}). Skipping build."
+          fi
+
+          {
+            printf '## Version check\n\n'
+            printf -- '- Current: `%s`\n' "$current_toml"
+            printf -- '- Previous: `%s`\n' "$previous_toml"
+            printf -- '- Build: `%s`\n' "$(grep '^should_build=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   linux:
     name: Linux x86_64 (deb)
+    needs: check-version
+    if: needs.check-version.outputs.should_build == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -38,7 +138,7 @@ jobs:
         run: cargo install cargo-deb --locked --version "$CARGO_DEB_VERSION"
 
       - name: Build release binary
-        run: cargo build --locked --release --bin gologah
+        run: cargo build --locked --release --bin "$PACKAGE_NAME"
 
       - name: Package deb
         run: |
@@ -59,7 +159,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: gologah-linux-x86_64-deb
           path: dist/*.deb
           archive: false
           if-no-files-found: error
@@ -67,6 +166,8 @@ jobs:
 
   windows:
     name: Windows x86_64 (exe)
+    needs: check-version
+    if: needs.check-version.outputs.should_build == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -78,17 +179,16 @@ jobs:
           rustflags: "-C target-feature=+crt-static"
 
       - name: Build release binary
-        run: cargo build --locked --release --bin gologah
+        run: cargo build --locked --release --bin $env:PACKAGE_NAME
 
       - name: Collect exe
         shell: bash
         run: |
           mkdir -p dist
-          cp target/release/gologah.exe dist/gologah-windows-x86_64.exe
+          cp "target/release/${PACKAGE_NAME}.exe" "dist/${PACKAGE_NAME}-windows-x86_64.exe"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: gologah-windows-x86_64-exe
           path: dist/*.exe
           archive: false
           if-no-files-found: error
