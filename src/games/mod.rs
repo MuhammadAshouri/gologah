@@ -289,8 +289,8 @@ pub fn evaluate(game: &Game, s: &SystemInfo) -> Evaluation {
     {
         notes.push(
             t(
-                "کارت گرافیک شناسایی نشد؛ نتیجه ناقص است. از --gpu استفاده کنید.",
-                "GPU not identified; result is incomplete. Use --gpu.",
+                "کارت گرافیک شناسایی نشد؛ نتیجه ناقص است. مدل را در «تنظیمات ← شناسایی سخت‌افزار» وارد کنید.",
+                "GPU not identified; result is incomplete. Enter the model under Settings → Hardware detection.",
             )
             .into(),
         );

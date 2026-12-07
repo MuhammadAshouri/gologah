@@ -267,8 +267,8 @@ th{{color:var(--mut);font-weight:600}}.ltr{{direction:ltr;unicode-bidi:isolate}}
                 "Installed games without requirement data"
             ),
             t(
-                "می‌توانید با فایل --db مشخصات آن‌ها را اضافه کنید.",
-                "You can add their requirements with a --db file."
+                "مشخصات آن‌ها را می‌توانید از «تنظیمات ← فهرست بازی‌های بیشتر» اضافه کنید.",
+                "You can add their requirements under Settings → More games."
             )
         );
         for g in r.unknown_installed {

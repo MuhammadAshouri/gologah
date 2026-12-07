@@ -82,7 +82,7 @@ pub fn analyze(s: &SystemInfo) -> Analysis {
             Cpu,
             tf!("مدل پردازنده «{}» در پایگاه‌داده نیست؛ امتیاز آن از روی فرکانس و تعداد هسته تخمین زده شد.",
                 "CPU \"{}\" is not in the database; its score was estimated from clock speed and core count.", s.cpu.brand),
-            ts("برای دقت بیشتر با --cpu \"i5-12400\" مدل را مشخص کنید.".into(), "Use --cpu \"i5-12400\" to set the model explicitly.".into()),
+            ts("برای دقت بیشتر، مدل را در «تنظیمات ← شناسایی سخت‌افزار» وارد کنید (مثلاً i5-12400).".into(), "For a precise score, enter the model under Settings → Hardware detection (for example i5-12400).".into()),
         ));
     }
 
@@ -93,8 +93,8 @@ pub fn analyze(s: &SystemInfo) -> Analysis {
             Gpu,
             t("هیچ کارت گرافیکی شناسایی نشد.", "No GPU was detected.").into(),
             t(
-                "درایور گرافیک را نصب کنید یا با --gpu \"RTX 3060\" مدل را مشخص کنید.",
-                "Install the graphics driver or pass --gpu \"RTX 3060\".",
+                "درایور گرافیک را نصب کنید یا مدل را در «تنظیمات ← شناسایی سخت‌افزار» وارد کنید (مثلاً RTX 3060).",
+                "Install the graphics driver or enter the model under Settings → Hardware detection (for example RTX 3060).",
             )
             .into(),
         )),
@@ -107,8 +107,8 @@ pub fn analyze(s: &SystemInfo) -> Analysis {
                 g.name
             ),
             t(
-                "با --gpu \"RTX 3060\" نام دقیق را بدهید.",
-                "Pass the exact model with --gpu \"RTX 3060\".",
+                "نام دقیق مدل را در «تنظیمات ← شناسایی سخت‌افزار» وارد کنید (مثلاً RTX 3060).",
+                "Enter the exact model under Settings → Hardware detection (for example RTX 3060).",
             )
             .into(),
         )),
