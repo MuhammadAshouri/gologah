@@ -1,0 +1,171 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_DEB_VERSION: "3.8.0"
+
+jobs:
+  check-version:
+    name: Check version bump
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      should_release: ${{ steps.version.outputs.should_release }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether to release
+        id: version
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          toml_version() {
+            git show "$1:Cargo.toml" | awk '
+              /^\[/ { in_package = ($0 == "[package]") }
+              in_package && /^version[[:space:]]*=/ {
+                gsub(/^[^"]*"|".*$/, ""); print; exit
+              }'
+          }
+          lock_version() {
+            git show "$1:Cargo.lock" | awk '
+              $0 == "name = \"gologah\"" { found = 1; next }
+              found && /^version[[:space:]]*=/ {
+                gsub(/^[^"]*"|".*$/, ""); print; exit
+              }'
+          }
+
+          current="$(toml_version HEAD)"
+          if [[ -z "$current" || "$current" != "$(lock_version HEAD)" ]]; then
+            echo "::error::Cargo.toml and Cargo.lock versions differ. Run 'cargo update --workspace' and commit Cargo.lock."
+            exit 1
+          fi
+          echo "version=$current" >> "$GITHUB_OUTPUT"
+
+          # Never release a version that already has a tag.
+          if git ls-remote --exit-code --tags origin "refs/tags/v$current" >/dev/null 2>&1; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "Tag v$current already exists. Skipping."
+            exit 0
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$(toml_version "$BEFORE_SHA")" != "$current" ]]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "Version is still $current. Skipping."
+          fi
+
+  linux:
+    name: Build Linux (deb)
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: ""
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes dpkg-dev pkg-config libxkbcommon-dev
+
+      - name: Install cargo-deb
+        run: cargo install cargo-deb --locked --version "$CARGO_DEB_VERSION"
+
+      - name: Build release binary
+        run: cargo build --locked --release --bin gologah
+
+      - name: Package deb
+        run: |
+          mkdir -p dist
+          cargo deb --locked --no-build --output dist/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.deb
+          archive: false
+          if-no-files-found: error
+
+  windows:
+    name: Build Windows (exe)
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: "-C target-feature=+crt-static"
+
+      - name: Build release binary
+        run: cargo build --locked --release --bin gologah
+
+      - name: Collect exe
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/gologah.exe dist/gologah-windows-x86_64.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/gologah-windows-x86_64.exe
+          archive: false
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [check-version, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List files
+        run: ls -lR dist
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check-version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Gologah v${{ needs.check-version.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.deb
+            dist/*.exe
