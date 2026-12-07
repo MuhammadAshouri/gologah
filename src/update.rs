@@ -233,15 +233,45 @@ pub fn check(current: &str) -> Result<Option<Release>> {
 
 // ---------- Download ----------
 
-pub fn scratch_dir() -> PathBuf {
-    std::env::temp_dir().join(SCRATCH_DIR)
+// Where a download waits for the helper. On Linux the `.deb` is later
+// installed as root, so it must not sit in the shared, world-writable `/tmp`:
+// use the user's cache folder. Windows and macOS give each user a private temp folder.
+pub fn scratch_dir() -> Result<PathBuf> {
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    scratch_dir_for(
+        std::env::consts::OS,
+        &std::env::temp_dir(),
+        env("XDG_CACHE_HOME"),
+        env("HOME"),
+    )
+    .context("could not find the user cache directory")
+}
+
+fn scratch_dir_for(
+    os: &str,
+    temp: &Path,
+    xdg_cache: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match os {
+        "windows" | "macos" => Some(temp.join(SCRATCH_DIR)),
+        _ => xdg_cache
+            .or_else(|| home.map(|h| h.join(".cache")))
+            .map(|d| d.join("gologah").join("update")),
+    }
 }
 
 // Remove what an earlier update left behind: the downloaded installer and,
 // after a portable Windows update, the replaced exe. Called at start-up, when
 // the helper from that update has long finished.
 pub fn clean_scratch() {
-    let _ = std::fs::remove_dir_all(scratch_dir());
+    if let Ok(dir) = scratch_dir() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     // Only Windows updates leave one; elsewhere `<exe>.old` may be the user's own file.
     if cfg!(windows)
         && let Ok(exe) = current_exe()
@@ -278,6 +308,18 @@ fn download_with(
         .file_name()
         .ok_or_else(|| anyhow!("invalid file name"))?;
     std::fs::create_dir_all(dir)?;
+    // The installer is later run as root: no other account may write here.
+    // Changing the mode fails on a folder someone else owns, which stops the update.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).context(
+            crate::i18n::t(
+                "پوشه‌ی دانلود به‌روزرسانی خصوصی نشد؛ نصب انجام نشد",
+                "Couldn't make the update folder private; the update was not installed",
+            ),
+        )?;
+    }
     let target = dir.join(name);
     let part = dir.join(format!("{}.part", name.to_string_lossy()));
 
@@ -733,6 +775,56 @@ mod tests {
             seen.windows(2).all(|w| w[0].0 <= w[1].0),
             "progress went backwards"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn linux_downloads_stay_out_of_the_shared_temp_folder() {
+        let tmp = Path::new("/tmp");
+        let dir = |xdg: Option<&str>, home: Option<&str>| {
+            scratch_dir_for(
+                "linux",
+                tmp,
+                xdg.map(PathBuf::from),
+                home.map(PathBuf::from),
+            )
+        };
+        assert_eq!(
+            dir(Some("/c"), Some("/h")),
+            Some(PathBuf::from("/c/gologah/update"))
+        );
+        assert_eq!(
+            dir(None, Some("/h")),
+            Some(PathBuf::from("/h/.cache/gologah/update"))
+        );
+        assert_eq!(dir(None, None), None); // no private folder: refuse rather than use /tmp
+        let win = Path::new(r"C:\Users\me\AppData\Local\Temp");
+        assert_eq!(
+            scratch_dir_for("windows", win, None, None),
+            Some(win.join("gologah-update"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_download_folder_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let body = vec![1u8; 10_000];
+        let asset = asset_for(&body, serve(body.clone()));
+        let dir = temp("private");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        download_with(
+            &local_agent(),
+            &asset,
+            &dir,
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap()
+        .unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the update folder is open to other accounts");
         let _ = std::fs::remove_dir_all(dir);
     }
 

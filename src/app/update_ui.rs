@@ -164,12 +164,15 @@ pub fn update_now(s: &mut State) {
     let tx = s.update.tx.clone();
     std::thread::spawn(move || {
         let (progress_tx, progress_wake) = (tx.clone(), wake.clone());
-        let result = update::download(&asset, &update::scratch_dir(), &cancel, |done, total| {
-            if progress_tx.send(Msg::Progress(done, total)).is_ok() {
-                progress_wake();
-            }
-        })
-        .map_err(|e| format!("{e:#}"));
+        let result = update::scratch_dir()
+            .and_then(|dir| {
+                update::download(&asset, &dir, &cancel, |done, total| {
+                    if progress_tx.send(Msg::Progress(done, total)).is_ok() {
+                        progress_wake();
+                    }
+                })
+            })
+            .map_err(|e| format!("{e:#}"));
         if tx.send(Msg::Downloaded(result)).is_ok() {
             wake();
         }
