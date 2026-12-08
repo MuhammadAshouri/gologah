@@ -378,3 +378,242 @@ fn tier_name(gpu_index: Option<f32>, cpu_index: f32) -> &'static str {
         t("خیلی بالا (Ultra)", "Ultra")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hw::{CpuInfo, DiskInfo, GpuInfo};
+
+    const GIB: u64 = 1 << 30;
+
+    fn gpu(score: Option<u32>, vram_gib: u64, integrated: bool) -> GpuInfo {
+        GpuInfo {
+            identity: "gpu:test".into(),
+            name: "Test GPU".into(),
+            vendor: "Test".into(),
+            vram_bytes: Some(vram_gib * GIB),
+            score,
+            matched: score.map(|_| "test gpu".into()),
+            integrated,
+        }
+    }
+
+    fn disk(kind: &str, is_system: bool, free_pct: u64) -> DiskInfo {
+        DiskInfo {
+            mount: if is_system {
+                "/".into()
+            } else {
+                "/mnt/games".into()
+            },
+            name: "disk".into(),
+            kind: kind.into(),
+            total_bytes: 100 * GIB,
+            available_bytes: free_pct * GIB,
+            is_system,
+        }
+    }
+
+    // A balanced machine with nothing wrong: CPU and GPU both at index 100.
+    fn healthy() -> SystemInfo {
+        SystemInfo {
+            os: "Test OS".into(),
+            cpu: CpuInfo {
+                brand: "Test CPU".into(),
+                physical_cores: 8,
+                logical_cores: 16,
+                max_ghz: 4.5,
+                score: CPU_REF as u32,
+                matched: Some("test cpu".into()),
+            },
+            ram_bytes: 32 * GIB,
+            swap_bytes: 8 * GIB,
+            gpus: vec![gpu(Some(GPU_REF as u32), 12, false)],
+            disks: vec![disk("SSD", true, 50)],
+        }
+    }
+
+    fn has(a: &Analysis, severity: Severity, component: Component) -> bool {
+        a.findings
+            .iter()
+            .any(|x| x.severity == severity && x.component == component)
+    }
+
+    fn count(a: &Analysis, component: Component) -> usize {
+        a.findings
+            .iter()
+            .filter(|x| x.component == component)
+            .count()
+    }
+
+    #[test]
+    fn healthy_machine_reports_no_problems() {
+        let a = analyze(&healthy());
+        assert!((a.cpu_index - 100.0).abs() < 0.01);
+        assert_eq!(a.gpu_index.map(f32::round), Some(100.0));
+        assert!(has(&a, Severity::Ok, Component::Balance));
+        assert!(
+            a.findings.iter().all(|x| x.severity == Severity::Ok),
+            "{:?}",
+            a.findings
+        );
+    }
+
+    #[test]
+    fn slow_cpu_bottlenecks_the_gpu() {
+        let mut s = healthy();
+        s.cpu.score = 120; // CPU index ≈ 55.8, GPU/CPU ratio ≈ 1.8
+        assert!(has(&analyze(&s), Severity::Warn, Component::Balance));
+        s.cpu.score = 86; // CPU index 40, ratio 2.5
+        assert!(has(&analyze(&s), Severity::Critical, Component::Balance));
+    }
+
+    #[test]
+    fn weak_gpu_is_the_weak_link() {
+        let mut s = healthy();
+        s.gpus = vec![gpu(Some(14_400), 12, false)]; // GPU index 40, ratio 0.4
+        assert!(has(&analyze(&s), Severity::Warn, Component::Balance));
+        s.gpus = vec![gpu(Some(7_200), 12, false)]; // GPU index 20, ratio 0.2
+        assert!(has(&analyze(&s), Severity::Critical, Component::Balance));
+    }
+
+    #[test]
+    fn missing_or_unknown_gpu_warns_and_skips_the_balance_check() {
+        let mut s = healthy();
+        s.gpus.clear();
+        let a = analyze(&s);
+        assert!(has(&a, Severity::Warn, Component::Gpu));
+        assert_eq!(count(&a, Component::Balance), 0);
+        assert_eq!(count(&a, Component::Vram), 0);
+        assert!(a.gpu_index.is_none());
+
+        s.gpus = vec![gpu(None, 8, false)]; // detected, but not in the database
+        let a = analyze(&s);
+        assert!(has(&a, Severity::Warn, Component::Gpu));
+        assert_eq!(count(&a, Component::Balance), 0);
+        assert!(a.gpu_index.is_none());
+    }
+
+    #[test]
+    fn only_integrated_graphics_is_critical_and_skips_vram() {
+        let mut s = healthy();
+        s.gpus = vec![gpu(Some(3_000), 2, true)];
+        let a = analyze(&s);
+        assert!(has(&a, Severity::Critical, Component::Gpu));
+        assert_eq!(count(&a, Component::Vram), 0);
+
+        // A discrete card next to the iGPU becomes the primary GPU.
+        s.gpus.push(gpu(Some(GPU_REF as u32), 12, false));
+        let a = analyze(&s);
+        assert!(!has(&a, Severity::Critical, Component::Gpu));
+        assert!(has(&a, Severity::Ok, Component::Vram));
+    }
+
+    #[test]
+    fn vram_thresholds() {
+        for (vram_gib, expected) in [
+            (2, Severity::Critical),
+            (4, Severity::Warn),
+            (6, Severity::Info),
+            (8, Severity::Ok),
+        ] {
+            let mut s = healthy();
+            s.gpus = vec![gpu(Some(GPU_REF as u32), vram_gib, false)];
+            let a = analyze(&s);
+            assert!(
+                has(&a, expected, Component::Vram),
+                "{vram_gib} GiB: {:?}",
+                a.findings
+            );
+            assert_eq!(count(&a, Component::Vram), 1);
+        }
+    }
+
+    #[test]
+    fn core_count_thresholds() {
+        let mut s = healthy();
+        s.cpu.physical_cores = 2;
+        assert!(has(&analyze(&s), Severity::Critical, Component::Cpu));
+        s.cpu.physical_cores = 4;
+        assert!(has(&analyze(&s), Severity::Warn, Component::Cpu));
+        s.cpu.physical_cores = 6;
+        assert_eq!(count(&analyze(&s), Component::Cpu), 0);
+    }
+
+    #[test]
+    fn ram_thresholds_and_missing_swap() {
+        let mut s = healthy();
+        s.ram_bytes = 4 * GIB;
+        assert!(has(&analyze(&s), Severity::Critical, Component::Ram));
+        s.ram_bytes = 8 * GIB;
+        assert!(has(&analyze(&s), Severity::Warn, Component::Ram));
+        s.ram_bytes = 16 * GIB;
+        assert!(has(&analyze(&s), Severity::Ok, Component::Ram));
+
+        // No swap only matters when RAM is short.
+        s.swap_bytes = 0;
+        assert_eq!(count(&analyze(&s), Component::Ram), 1);
+        s.ram_bytes = 8 * GIB;
+        let a = analyze(&s);
+        let ram_warnings = a
+            .findings
+            .iter()
+            .filter(|x| x.component == Component::Ram && x.severity == Severity::Warn)
+            .count();
+        assert_eq!(
+            ram_warnings, 2,
+            "low RAM and disabled swap: {:?}",
+            a.findings
+        );
+    }
+
+    #[test]
+    fn storage_checks() {
+        let mut s = healthy();
+        s.disks = vec![disk("HDD", true, 50)];
+        assert!(has(&analyze(&s), Severity::Warn, Component::Storage));
+
+        s.disks = vec![disk("SSD", true, 50), disk("HDD", false, 50)];
+        let a = analyze(&s);
+        assert!(has(&a, Severity::Info, Component::Storage));
+        assert!(!has(&a, Severity::Warn, Component::Storage));
+
+        s.disks = vec![disk("SSD", true, 8)];
+        assert!(has(&analyze(&s), Severity::Warn, Component::Storage));
+        s.disks = vec![disk("SSD", true, 4)];
+        assert!(has(&analyze(&s), Severity::Critical, Component::Storage));
+    }
+
+    #[test]
+    fn unknown_cpu_is_flagged_as_an_estimate() {
+        let mut s = healthy();
+        s.cpu.matched = None;
+        assert!(has(&analyze(&s), Severity::Info, Component::Cpu));
+    }
+
+    #[test]
+    fn findings_are_ordered_most_severe_first() {
+        let mut s = healthy();
+        s.cpu.matched = None; // Info, pushed first
+        s.cpu.physical_cores = 4; // Warn
+        s.ram_bytes = 4 * GIB; // Critical
+        s.disks = vec![disk("SSD", true, 50), disk("HDD", false, 50)]; // Info
+        let a = analyze(&s);
+        assert!(a.findings.len() >= 4);
+        assert_eq!(a.findings[0].severity, Severity::Critical);
+        assert!(
+            a.findings
+                .windows(2)
+                .all(|w| w[0].severity >= w[1].severity),
+            "{:?}",
+            a.findings
+        );
+    }
+
+    #[test]
+    fn tier_is_limited_by_the_weaker_part() {
+        // Compared with each other, not with text, so the UI language doesn't matter.
+        assert_eq!(tier_name(Some(100.0), 10.0), tier_name(Some(10.0), 100.0));
+        assert_ne!(tier_name(Some(100.0), 100.0), tier_name(Some(10.0), 100.0));
+        assert_ne!(tier_name(None, 100.0), tier_name(Some(100.0), 100.0));
+    }
+}

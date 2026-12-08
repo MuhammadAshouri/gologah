@@ -106,7 +106,7 @@
 
 ### Install on Debian or Ubuntu
 
-Download the `.deb` package from the Linux artifact in a successful [Build workflow run](https://github.com/Rayiumir/gologah/actions/workflows/build.yml), extract the downloaded artifact, and install it with:
+Download the `.deb` package (`gologah_<version>-1_amd64.deb`) from the [latest release](https://github.com/Rayiumir/gologah/releases/latest) and install it with:
 
 ```bash
 sudo apt install ./gologah_*.deb
