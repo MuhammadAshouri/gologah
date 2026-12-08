@@ -17,13 +17,20 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const REPO: &str = "Rayiumir/gologah";
 pub const RELEASES_URL: &str = "https://github.com/Rayiumir/gologah/releases";
 
 const SCRATCH_DIR: &str = "gologah-update";
+
+// Where the .deb puts the app (`[package.metadata.deb] assets` in Cargo.toml).
+const DEB_EXE: &str = "/usr/bin/gologah";
+
+// Numbers each download's part file, so a cancelled download that is still
+// winding down can't delete or overwrite the next one's.
+static NEXT_PART: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
@@ -228,7 +235,17 @@ pub fn check(current: &str) -> Result<Option<Release>> {
         .body_mut()
         .read_to_string()
         .context("unreadable GitHub response")?;
-    release_from_json(&json, current, std::env::consts::OS, std::env::consts::ARCH)
+    let release = release_from_json(&json, current, std::env::consts::OS, std::env::consts::ARCH)?;
+    // Offer the download only when this copy can install it; without an asset
+    // the dialog sends the user to the release page instead.
+    let exe = current_exe().ok();
+    Ok(release.map(|mut r| {
+        r.asset = r.asset.filter(|a| {
+            exe.as_deref()
+                .is_some_and(|exe| plan_for(Path::new(&a.name), exe).is_ok())
+        });
+        r
+    }))
 }
 
 // ---------- Download ----------
@@ -321,7 +338,11 @@ fn download_with(
         )?;
     }
     let target = dir.join(name);
-    let part = dir.join(format!("{}.part", name.to_string_lossy()));
+    let part = dir.join(format!(
+        "{}.{}.part",
+        name.to_string_lossy(),
+        NEXT_PART.fetch_add(1, Ordering::Relaxed)
+    ));
 
     let mut resp = agent.get(&asset.url).call().context(crate::i18n::t(
         "دانلود به‌روزرسانی ناموفق بود (اینترنت یا فیلترشکن را بررسی کنید)",
@@ -414,7 +435,6 @@ pub struct Plan {
     pub replace_with: Option<PathBuf>,
 }
 
-#[cfg(unix)]
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
@@ -422,10 +442,16 @@ fn on_path(program: &str) -> bool {
 
 // The command that installs `installer` on this system.
 pub fn plan_for(installer: &Path, exe: &Path) -> Result<Plan> {
-    plan_for_os(std::env::consts::OS, installer, exe)
+    plan_for_os(std::env::consts::OS, installer, exe, on_path)
 }
 
-fn plan_for_os(os: &str, installer: &Path, exe: &Path) -> Result<Plan> {
+// `has_program` says whether a program is on PATH (a parameter so tests can fake it).
+fn plan_for_os(
+    os: &str,
+    installer: &Path,
+    exe: &Path,
+    has_program: impl Fn(&str) -> bool,
+) -> Result<Plan> {
     let file = installer.to_string_lossy().into_owned();
     let ext = installer
         .extension()
@@ -450,9 +476,23 @@ fn plan_for_os(os: &str, installer: &Path, exe: &Path) -> Result<Plan> {
             relaunch,
             replace_with: Some(installer.to_path_buf()),
         }),
-        #[cfg(unix)]
         ("linux", "deb") => {
-            if !on_path("pkexec") {
+            // A .deb replaces only the copy it installed; any other copy (built
+            // from source, copied by hand) would stay old and be restarted.
+            if exe != Path::new(DEB_EXE) {
+                bail!(crate::i18n::t(
+                    "این نسخه‌ی گلوگاه از بسته‌ی deb نصب نشده است؛ نسخه‌ی جدید را دستی نصب کنید",
+                    "This copy of Gologah wasn't installed from the .deb package; install the new version by hand",
+                ));
+            }
+            // apt-get installs the .deb; Arch, Fedora and others don't have it.
+            if !has_program("apt-get") {
+                bail!(crate::i18n::t(
+                    "نصب خودکار فقط در توزیع‌های دارای apt-get (مثل دبیان، اوبونتو و مینت) ممکن است؛ نسخه‌ی جدید را دستی نصب کنید",
+                    "Automatic install needs apt-get (Debian, Ubuntu, Mint); install the new version by hand",
+                ));
+            }
+            if !has_program("pkexec") {
                 bail!(crate::i18n::t(
                     "برای نصب خودکار به pkexec (polkit) نیاز است؛ فایل را دستی نصب کنید",
                     "Automatic install needs pkexec (polkit); install the file by hand instead",
@@ -768,7 +808,11 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), body);
-        assert!(!dir.join("gologah.deb.part").exists());
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("gologah.deb")]);
         assert_eq!(seen.first(), Some(&(0, 300_000)));
         assert_eq!(seen.last(), Some(&(300_000, 300_000)));
         assert!(
@@ -888,6 +932,64 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_download_cannot_clobber_the_next_one() {
+        use std::sync::mpsc::channel;
+        let body: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let first = asset_for(&body, serve(body.clone()));
+        let second = asset_for(&body, serve(body.clone()));
+        let dir = temp("overlap");
+        let (first_started_tx, first_started) = channel::<()>();
+        let (second_started, second_started_rx) = channel::<()>();
+        let first_dir = dir.clone();
+        // The first download is cancelled only once the second has made its file.
+        let first_thread = std::thread::spawn(move || {
+            let cancel = AtomicBool::new(false);
+            let mut signalled = false;
+            download_with(&local_agent(), &first, &first_dir, &cancel, |done, _| {
+                if done > 0 && !signalled {
+                    signalled = true;
+                    first_started_tx.send(()).unwrap();
+                    second_started_rx.recv().unwrap();
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            })
+            .map_err(|e| e.to_string())
+        });
+        first_started.recv().unwrap();
+        let mut first_thread = Some(first_thread);
+        let mut first_result = None;
+        let path = download_with(
+            &local_agent(),
+            &second,
+            &dir,
+            &AtomicBool::new(false),
+            |done, _| {
+                if done > 0
+                    && let Some(t) = first_thread.take()
+                {
+                    second_started.send(()).unwrap();
+                    // The cancelled download cleans up while this one is mid-way.
+                    first_result = Some(t.join().unwrap());
+                }
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            first_result,
+            Some(Ok(None)),
+            "the first download wasn't cancelled"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("gologah.deb")]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_file_name_cannot_escape_the_download_folder() {
         let body = vec![1u8; 1000];
         let mut asset = asset_for(&body, serve(body.clone()));
@@ -984,29 +1086,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn deb_install_goes_through_polkit_and_apt() {
-        let plan = plan_for(
-            Path::new("/tmp/gologah-update/gologah.deb"),
-            Path::new("/usr/bin/gologah"),
+        let deb = Path::new("/home/me/.cache/gologah/update/gologah_1.2.0-1_amd64.deb");
+        let exe = Path::new("/usr/bin/gologah");
+        let p = plan_for_os("linux", deb, exe, |_| true).unwrap();
+        assert_eq!(p.install[0], "pkexec");
+        assert!(p.install.contains(&"apt-get".to_string()));
+        assert_eq!(
+            p.install.last().unwrap(),
+            "/home/me/.cache/gologah/update/gologah_1.2.0-1_amd64.deb"
         );
-        match plan {
-            Ok(p) => {
-                assert_eq!(p.install[0], "pkexec");
-                assert!(p.install.contains(&"apt-get".to_string()));
-                assert_eq!(p.install.last().unwrap(), "/tmp/gologah-update/gologah.deb");
-            }
-            Err(e) => assert!(e.to_string().contains("pkexec"), "{e}"), // polkit not installed here
-        }
-        assert!(plan_for(Path::new("/tmp/x.rpm"), Path::new("/usr/bin/gologah")).is_err());
+        assert_eq!(p.relaunch, exe);
+        assert!(plan_for_os("linux", Path::new("/tmp/x.rpm"), exe, |_| true).is_err());
+    }
+
+    #[test]
+    fn deb_install_is_refused_where_it_cannot_work() {
+        let deb = Path::new("/tmp/gologah.deb");
+        let exe = Path::new("/usr/bin/gologah");
+        // Built from source or copied elsewhere: the .deb would install a second copy.
+        let other = Path::new("/home/me/gologah/target/release/gologah");
+        assert!(plan_for_os("linux", deb, other, |_| true).is_err());
+        // Arch, Fedora…: polkit is there, apt-get is not.
+        assert!(plan_for_os("linux", deb, exe, |p| p == "pkexec").is_err());
+        // Debian without polkit.
+        assert!(plan_for_os("linux", deb, exe, |p| p == "apt-get").is_err());
     }
 
     #[test]
     fn a_windows_exe_replaces_the_app_instead_of_running_it() {
         let exe = Path::new(r"C:\Apps\gologah.exe");
         let new = Path::new(r"C:\Temp\gologah-update\gologah-1.2.0-1-windows-x86_64.exe");
-        let plan = plan_for_os("windows", new, exe).unwrap();
+        let plan = plan_for_os("windows", new, exe, |_| false).unwrap();
         assert!(
             plan.install.is_empty(),
             "a portable exe must not be run as an installer"
@@ -1015,7 +1127,8 @@ mod tests {
         assert_eq!(plan.relaunch, exe);
         assert!(!plan.elevate);
 
-        let msi = plan_for_os("windows", Path::new(r"C:\Temp\gologah.msi"), exe).unwrap();
+        let msi =
+            plan_for_os("windows", Path::new(r"C:\Temp\gologah.msi"), exe, |_| false).unwrap();
         assert_eq!(msi.install[0], "msiexec");
         assert!(msi.elevate && msi.replace_with.is_none());
     }

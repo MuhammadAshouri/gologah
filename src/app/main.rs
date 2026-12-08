@@ -172,7 +172,11 @@ fn setup(s: &mut State, wake: Waker) {
     }
     match Storage::open_default() {
         Ok(storage) => {
-            if let Err(e) = storage.prune_monitor_sessions(s.settings.monitor_retention_days) {
+            // Close what an earlier run left open first, so retention sees it.
+            let tidy = storage
+                .close_orphaned_monitor_sessions()
+                .and_then(|_| storage.prune_monitor_sessions(s.settings.monitor_retention_days));
+            if let Err(e) = tidy {
                 s.notice = Some(Notice {
                     ok: false,
                     text: e.to_string(),

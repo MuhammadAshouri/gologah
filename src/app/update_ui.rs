@@ -46,8 +46,17 @@ enum Msg {
         manual: bool,
         result: Result<Option<Release>, String>,
     },
-    Progress(u64, u64),
-    Downloaded(Result<Option<PathBuf>, String>),
+    // `attempt` is the `UpdateUi::attempt` the download started with; answers
+    // from an older (cancelled) download are dropped.
+    Progress {
+        attempt: u64,
+        done: u64,
+        total: u64,
+    },
+    Downloaded {
+        attempt: u64,
+        result: Result<Option<PathBuf>, String>,
+    },
 }
 
 pub struct UpdateUi {
@@ -55,6 +64,7 @@ pub struct UpdateUi {
     pub check: Check,
     pub release: Option<Release>,
     cancel: Arc<AtomicBool>,
+    attempt: u64,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -67,6 +77,7 @@ impl Default for UpdateUi {
             check: Check::Idle,
             release: None,
             cancel: Arc::default(),
+            attempt: 0,
             tx,
             rx,
         }
@@ -127,12 +138,16 @@ pub fn drain(s: &mut State, tx: &mut Tx) -> bool {
                     _ => {}
                 }
             }
-            Msg::Progress(done, total) => {
+            Msg::Progress {
+                attempt,
+                done,
+                total,
+            } if attempt == s.update.attempt => {
                 if let Stage::Downloading { done: d, total: t } = &mut s.update.stage {
                     (*d, *t) = (done, total);
                 }
             }
-            Msg::Downloaded(result) => {
+            Msg::Downloaded { attempt, result } if attempt == s.update.attempt => {
                 if !matches!(s.update.stage, Stage::Downloading { .. }) {
                     continue; // cancelled meanwhile
                 }
@@ -142,6 +157,7 @@ pub fn drain(s: &mut State, tx: &mut Tx) -> bool {
                     Err(e) => s.update.stage = Stage::Failed(e),
                 }
             }
+            Msg::Progress { .. } | Msg::Downloaded { .. } => {} // from a cancelled download
         }
     }
     if changed {
@@ -155,6 +171,8 @@ pub fn update_now(s: &mut State) {
     let Some(asset) = s.update.release.as_ref().and_then(|r| r.asset.clone()) else {
         return;
     };
+    s.update.attempt += 1;
+    let attempt = s.update.attempt;
     s.update.cancel = Arc::new(AtomicBool::new(false)); // a fresh flag, so an old thread can't see it reset
     let cancel = s.update.cancel.clone();
     s.update.stage = Stage::Downloading {
@@ -167,13 +185,20 @@ pub fn update_now(s: &mut State) {
         let result = update::scratch_dir()
             .and_then(|dir| {
                 update::download(&asset, &dir, &cancel, |done, total| {
-                    if progress_tx.send(Msg::Progress(done, total)).is_ok() {
+                    if progress_tx
+                        .send(Msg::Progress {
+                            attempt,
+                            done,
+                            total,
+                        })
+                        .is_ok()
+                    {
                         progress_wake();
                     }
                 })
             })
             .map_err(|e| format!("{e:#}"));
-        if tx.send(Msg::Downloaded(result)).is_ok() {
+        if tx.send(Msg::Downloaded { attempt, result }).is_ok() {
             wake();
         }
     });
