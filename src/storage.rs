@@ -78,6 +78,22 @@ impl Storage {
         Ok(())
     }
 
+    // Sessions still open from an earlier run (the window was closed or the
+    // app died while recording) end at their last sample, or at their start
+    // when they have none, so retention can prune them. Call only at start-up,
+    // before a new recording begins.
+    pub fn close_orphaned_monitor_sessions(&self) -> Result<usize> {
+        let closed = self.connection.execute(
+            "UPDATE monitor_sessions SET ended_at = COALESCE(
+                 (SELECT max(m.captured_at) FROM monitor_samples m
+                  WHERE m.session_id = monitor_sessions.id),
+                 started_at)
+             WHERE ended_at IS NULL",
+            [],
+        )?;
+        Ok(closed)
+    }
+
     pub fn record_monitor_sample(&self, session_id: i64, sample: &Sample) -> Result<()> {
         self.connection.execute(
             "INSERT INTO monitor_samples (
@@ -688,6 +704,56 @@ mod tests {
         let sessions = storage.monitor_sessions(10).unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, active);
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite3-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite3-shm"));
+    }
+
+    #[test]
+    fn sessions_left_open_are_closed_then_pruned() {
+        let path = temp_database();
+        let storage = Storage::open(&path).unwrap();
+        let with_samples = storage.start_monitor_session().unwrap();
+        storage
+            .record_monitor_sample(with_samples, &Sample::default())
+            .unwrap();
+        let empty = storage.start_monitor_session().unwrap();
+        let stopped = storage.start_monitor_session().unwrap();
+        storage.stop_monitor_session(stopped).unwrap();
+
+        assert_eq!(storage.close_orphaned_monitor_sessions().unwrap(), 2);
+        let ends = |id: i64| -> (Option<String>, String, Option<String>) {
+            storage
+                .connection()
+                .query_row(
+                    "SELECT s.ended_at, s.started_at,
+                            (SELECT max(captured_at) FROM monitor_samples WHERE session_id = s.id)
+                     FROM monitor_sessions s WHERE s.id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap()
+        };
+        let (ended, _, last_sample) = ends(with_samples);
+        assert_eq!(ended, last_sample, "should end at its last sample");
+        let (ended, started, _) = ends(empty);
+        assert_eq!(
+            ended,
+            Some(started),
+            "no samples: should end where it started"
+        );
+        assert_eq!(storage.close_orphaned_monitor_sessions().unwrap(), 0);
+
+        // Now retention treats them like any finished session.
+        storage
+            .connection()
+            .execute(
+                "UPDATE monitor_sessions SET started_at = '2000-01-01T00:00:00Z'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(storage.prune_monitor_sessions(30).unwrap(), 3);
         drop(storage);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("sqlite3-wal"));
