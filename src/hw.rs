@@ -224,7 +224,10 @@ fn make_gpu(identity: String, name: String, vendor: String, vram: Option<u64>) -
     ]
     .iter()
     .any(|k| lname.contains(k))
-        || (lname.contains("radeon")
+        // Unlisted Radeon names are mostly APUs; a card the database knows
+        // (Radeon VII, R7 370) is classified by the list above instead.
+        || (m.is_none()
+            && lname.contains("radeon")
             && !lname.contains("rx")
             && !lname.contains("r9")
             && !lname.contains("pro"));
@@ -352,5 +355,47 @@ mod tests {
             function: 0,
         };
         assert_eq!(gpu_identity(&valid, "NVIDIA", "RTX 4070"), "0000:03:00.0");
+    }
+
+    #[test]
+    fn discrete_radeon_cards_in_the_database_are_not_integrated() {
+        for name in [
+            "AMD Radeon VII",
+            "AMD Radeon R7 370 Series",
+            "AMD Radeon R7 260X",
+            "Vega 20 [Radeon VII]", // Linux pci.ids form
+        ] {
+            let gpu = make_gpu(String::new(), name.into(), "AMD".into(), None);
+            assert!(
+                gpu.matched.is_some(),
+                "{name} should match the hardware database"
+            );
+            assert!(!gpu.integrated, "{name} is a discrete card");
+        }
+    }
+
+    #[test]
+    fn integrated_and_other_discrete_gpus_keep_their_classification() {
+        for name in [
+            "AMD Radeon(TM) Graphics",
+            "AMD Radeon 780M Graphics",
+            "AMD Radeon(TM) Vega 8 Graphics",
+            "AMD Radeon 760M",
+            "AMD Radeon R7 Graphics",
+            "Intel(R) UHD Graphics 630",
+            "Intel(R) Iris(R) Xe Graphics",
+        ] {
+            let gpu = make_gpu(String::new(), name.into(), String::new(), None);
+            assert!(gpu.integrated, "{name} is integrated");
+        }
+        for name in [
+            "NVIDIA GeForce RTX 3060",
+            "AMD Radeon RX 7900 XTX",
+            "AMD Radeon RX Vega 64",
+            "AMD Radeon Pro W6800",
+        ] {
+            let gpu = make_gpu(String::new(), name.into(), String::new(), None);
+            assert!(!gpu.integrated, "{name} is discrete");
+        }
     }
 }
