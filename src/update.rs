@@ -17,7 +17,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const REPO: &str = "Rayiumir/gologah";
@@ -27,6 +27,10 @@ const SCRATCH_DIR: &str = "gologah-update";
 
 // Where the .deb puts the app (`[package.metadata.deb] assets` in Cargo.toml).
 const DEB_EXE: &str = "/usr/bin/gologah";
+
+// Numbers each download's part file, so a cancelled download that is still
+// winding down can't delete or overwrite the next one's.
+static NEXT_PART: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
@@ -334,7 +338,11 @@ fn download_with(
         )?;
     }
     let target = dir.join(name);
-    let part = dir.join(format!("{}.part", name.to_string_lossy()));
+    let part = dir.join(format!(
+        "{}.{}.part",
+        name.to_string_lossy(),
+        NEXT_PART.fetch_add(1, Ordering::Relaxed)
+    ));
 
     let mut resp = agent.get(&asset.url).call().context(crate::i18n::t(
         "دانلود به‌روزرسانی ناموفق بود (اینترنت یا فیلترشکن را بررسی کنید)",
@@ -800,7 +808,11 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), body);
-        assert!(!dir.join("gologah.deb.part").exists());
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("gologah.deb")]);
         assert_eq!(seen.first(), Some(&(0, 300_000)));
         assert_eq!(seen.last(), Some(&(300_000, 300_000)));
         assert!(
@@ -916,6 +928,64 @@ mod tests {
         .unwrap();
         assert!(out.is_none());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cancelled_download_cannot_clobber_the_next_one() {
+        use std::sync::mpsc::channel;
+        let body: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let first = asset_for(&body, serve(body.clone()));
+        let second = asset_for(&body, serve(body.clone()));
+        let dir = temp("overlap");
+        let (first_started_tx, first_started) = channel::<()>();
+        let (second_started, second_started_rx) = channel::<()>();
+        let first_dir = dir.clone();
+        // The first download is cancelled only once the second has made its file.
+        let first_thread = std::thread::spawn(move || {
+            let cancel = AtomicBool::new(false);
+            let mut signalled = false;
+            download_with(&local_agent(), &first, &first_dir, &cancel, |done, _| {
+                if done > 0 && !signalled {
+                    signalled = true;
+                    first_started_tx.send(()).unwrap();
+                    second_started_rx.recv().unwrap();
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            })
+            .map_err(|e| e.to_string())
+        });
+        first_started.recv().unwrap();
+        let mut first_thread = Some(first_thread);
+        let mut first_result = None;
+        let path = download_with(
+            &local_agent(),
+            &second,
+            &dir,
+            &AtomicBool::new(false),
+            |done, _| {
+                if done > 0
+                    && let Some(t) = first_thread.take()
+                {
+                    second_started.send(()).unwrap();
+                    // The cancelled download cleans up while this one is mid-way.
+                    first_result = Some(t.join().unwrap());
+                }
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            first_result,
+            Some(Ok(None)),
+            "the first download wasn't cancelled"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("gologah.deb")]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
