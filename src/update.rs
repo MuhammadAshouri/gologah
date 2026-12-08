@@ -25,6 +25,9 @@ pub const RELEASES_URL: &str = "https://github.com/Rayiumir/gologah/releases";
 
 const SCRATCH_DIR: &str = "gologah-update";
 
+// Where the .deb puts the app (`[package.metadata.deb] assets` in Cargo.toml).
+const DEB_EXE: &str = "/usr/bin/gologah";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
     pub name: String,
@@ -228,7 +231,17 @@ pub fn check(current: &str) -> Result<Option<Release>> {
         .body_mut()
         .read_to_string()
         .context("unreadable GitHub response")?;
-    release_from_json(&json, current, std::env::consts::OS, std::env::consts::ARCH)
+    let release = release_from_json(&json, current, std::env::consts::OS, std::env::consts::ARCH)?;
+    // Offer the download only when this copy can install it; without an asset
+    // the dialog sends the user to the release page instead.
+    let exe = current_exe().ok();
+    Ok(release.map(|mut r| {
+        r.asset = r.asset.filter(|a| {
+            exe.as_deref()
+                .is_some_and(|exe| plan_for(Path::new(&a.name), exe).is_ok())
+        });
+        r
+    }))
 }
 
 // ---------- Download ----------
@@ -414,7 +427,6 @@ pub struct Plan {
     pub replace_with: Option<PathBuf>,
 }
 
-#[cfg(unix)]
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
@@ -422,10 +434,16 @@ fn on_path(program: &str) -> bool {
 
 // The command that installs `installer` on this system.
 pub fn plan_for(installer: &Path, exe: &Path) -> Result<Plan> {
-    plan_for_os(std::env::consts::OS, installer, exe)
+    plan_for_os(std::env::consts::OS, installer, exe, on_path)
 }
 
-fn plan_for_os(os: &str, installer: &Path, exe: &Path) -> Result<Plan> {
+// `has_program` says whether a program is on PATH (a parameter so tests can fake it).
+fn plan_for_os(
+    os: &str,
+    installer: &Path,
+    exe: &Path,
+    has_program: impl Fn(&str) -> bool,
+) -> Result<Plan> {
     let file = installer.to_string_lossy().into_owned();
     let ext = installer
         .extension()
@@ -450,9 +468,23 @@ fn plan_for_os(os: &str, installer: &Path, exe: &Path) -> Result<Plan> {
             relaunch,
             replace_with: Some(installer.to_path_buf()),
         }),
-        #[cfg(unix)]
         ("linux", "deb") => {
-            if !on_path("pkexec") {
+            // A .deb replaces only the copy it installed; any other copy (built
+            // from source, copied by hand) would stay old and be restarted.
+            if exe != Path::new(DEB_EXE) {
+                bail!(crate::i18n::t(
+                    "این نسخه‌ی گلوگاه از بسته‌ی deb نصب نشده است؛ نسخه‌ی جدید را دستی نصب کنید",
+                    "This copy of Gologah wasn't installed from the .deb package; install the new version by hand",
+                ));
+            }
+            // apt-get installs the .deb; Arch, Fedora and others don't have it.
+            if !has_program("apt-get") {
+                bail!(crate::i18n::t(
+                    "نصب خودکار فقط در توزیع‌های دارای apt-get (مثل دبیان، اوبونتو و مینت) ممکن است؛ نسخه‌ی جدید را دستی نصب کنید",
+                    "Automatic install needs apt-get (Debian, Ubuntu, Mint); install the new version by hand",
+                ));
+            }
+            if !has_program("pkexec") {
                 bail!(crate::i18n::t(
                     "برای نصب خودکار به pkexec (polkit) نیاز است؛ فایل را دستی نصب کنید",
                     "Automatic install needs pkexec (polkit); install the file by hand instead",
@@ -984,29 +1016,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn deb_install_goes_through_polkit_and_apt() {
-        let plan = plan_for(
-            Path::new("/tmp/gologah-update/gologah.deb"),
-            Path::new("/usr/bin/gologah"),
+        let deb = Path::new("/home/me/.cache/gologah/update/gologah_1.2.0-1_amd64.deb");
+        let exe = Path::new("/usr/bin/gologah");
+        let p = plan_for_os("linux", deb, exe, |_| true).unwrap();
+        assert_eq!(p.install[0], "pkexec");
+        assert!(p.install.contains(&"apt-get".to_string()));
+        assert_eq!(
+            p.install.last().unwrap(),
+            "/home/me/.cache/gologah/update/gologah_1.2.0-1_amd64.deb"
         );
-        match plan {
-            Ok(p) => {
-                assert_eq!(p.install[0], "pkexec");
-                assert!(p.install.contains(&"apt-get".to_string()));
-                assert_eq!(p.install.last().unwrap(), "/tmp/gologah-update/gologah.deb");
-            }
-            Err(e) => assert!(e.to_string().contains("pkexec"), "{e}"), // polkit not installed here
-        }
-        assert!(plan_for(Path::new("/tmp/x.rpm"), Path::new("/usr/bin/gologah")).is_err());
+        assert_eq!(p.relaunch, exe);
+        assert!(plan_for_os("linux", Path::new("/tmp/x.rpm"), exe, |_| true).is_err());
+    }
+
+    #[test]
+    fn deb_install_is_refused_where_it_cannot_work() {
+        let deb = Path::new("/tmp/gologah.deb");
+        let exe = Path::new("/usr/bin/gologah");
+        // Built from source or copied elsewhere: the .deb would install a second copy.
+        let other = Path::new("/home/me/gologah/target/release/gologah");
+        assert!(plan_for_os("linux", deb, other, |_| true).is_err());
+        // Arch, Fedora…: polkit is there, apt-get is not.
+        assert!(plan_for_os("linux", deb, exe, |p| p == "pkexec").is_err());
+        // Debian without polkit.
+        assert!(plan_for_os("linux", deb, exe, |p| p == "apt-get").is_err());
     }
 
     #[test]
     fn a_windows_exe_replaces_the_app_instead_of_running_it() {
         let exe = Path::new(r"C:\Apps\gologah.exe");
         let new = Path::new(r"C:\Temp\gologah-update\gologah-1.2.0-1-windows-x86_64.exe");
-        let plan = plan_for_os("windows", new, exe).unwrap();
+        let plan = plan_for_os("windows", new, exe, |_| false).unwrap();
         assert!(
             plan.install.is_empty(),
             "a portable exe must not be run as an installer"
@@ -1015,7 +1057,8 @@ mod tests {
         assert_eq!(plan.relaunch, exe);
         assert!(!plan.elevate);
 
-        let msi = plan_for_os("windows", Path::new(r"C:\Temp\gologah.msi"), exe).unwrap();
+        let msi =
+            plan_for_os("windows", Path::new(r"C:\Temp\gologah.msi"), exe, |_| false).unwrap();
         assert_eq!(msi.install[0], "msiexec");
         assert!(msi.elevate && msi.replace_with.is_none());
     }
