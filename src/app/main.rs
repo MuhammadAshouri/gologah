@@ -1038,52 +1038,52 @@ fn header(s: &State, p: &style::Pal, kit: &Kit, layer: &mut Vec<El>) -> El {
                 ),
         )
         .child(spacer())
-        .child(
-            row()
-                .role("tablist")
-                .gap(4.0)
-                .child(tab("tab-system", t("سیستم", "System"), Tab::System))
-                .child(tab(
-                    "tab-monitor",
-                    t("پایش زنده", "Live monitor"),
-                    Tab::Monitor,
-                ))
-                .child(tab("tab-games", t("بازی‌ها", "Games"), Tab::Games))
-                .child(tab(
-                    "tab-steam",
-                    t("جستجو در استیم", "Steam search"),
-                    Tab::Steam,
-                ))
-                .child(tab("tab-settings", t("تنظیمات", "Settings"), Tab::Settings))
-                .child({
-                    let on = s.tab == Tab::Software;
-                    rune::el()
-                        .key("tab-software")
-                        .role("tab")
-                        .label(t("نرم‌افزار", "Software").to_string())
-                        .focusable(true)
-                        .px(14.0)
-                        .py(6.0)
-                        .radius(8.0)
-                        .fill(if on {
-                            p.accent_soft
-                        } else {
-                            rune::Color { a: 0.0, ..p.bg }
-                        })
-                        .hover_fill(p.accent_soft)
-                        .child(
-                            text(t("نرم‌افزار", "Software"))
-                                .font(if on { SMALL_STRONG } else { style::SMALL })
-                                .color(if on { p.accent } else { p.text }),
-                        )
-                        .on_press(|s: &mut State| {
-                            s.tab = Tab::Software;
-                            if s.installed_apps.is_empty() && !s.apps_loading {
-                                start_apps_scan(s);
-                            }
-                        })
-                }),
-        )
+.child(
+                row()
+                    .role("tablist")
+                    .gap(4.0)
+                    .child(tab("tab-system", t("سیستم", "System"), Tab::System))
+                    .child(tab(
+                        "tab-monitor",
+                        t("پایش زنده", "Live monitor"),
+                        Tab::Monitor,
+                    ))
+                    .child(tab("tab-games", t("بازی‌ها", "Games"), Tab::Games))
+                    .child(tab(
+                        "tab-steam",
+                        t("جستجو در استیم", "Steam search"),
+                        Tab::Steam,
+                    ))
+                    .child({
+                        let on = s.tab == Tab::Software;
+                        rune::el()
+                            .key("tab-software")
+                            .role("tab")
+                            .label(t("نرم‌افزار", "Software").to_string())
+                            .focusable(true)
+                            .px(14.0)
+                            .py(6.0)
+                            .radius(8.0)
+                            .fill(if on {
+                                p.accent_soft
+                            } else {
+                                rune::Color { a: 0.0, ..p.bg }
+                            })
+                            .hover_fill(p.accent_soft)
+                            .child(
+                                text(t("نرم‌افزار", "Software"))
+                                    .font(if on { SMALL_STRONG } else { style::SMALL })
+                                    .color(if on { p.accent } else { p.text }),
+                            )
+                            .on_press(|s: &mut State| {
+                                s.tab = Tab::Software;
+                                if s.installed_apps.is_empty() && !s.apps_loading {
+                                    start_apps_scan(s);
+                                }
+                            })
+                    })
+                    .child(tab("tab-settings", t("تنظیمات", "Settings"), Tab::Settings)),
+            )
         .child(lang)
 }
 
