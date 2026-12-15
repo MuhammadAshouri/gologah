@@ -1,5 +1,6 @@
+# Maintainer: MuhammadAshouri <MuhammadAshouri@protonmail.com>
 pkgname=gologah
-pkgver=1.1.0
+pkgver=1.2.1
 pkgrel=1
 pkgdesc="Desktop app for finding system bottlenecks and checking game requirements"
 arch=('x86_64')
@@ -17,6 +18,7 @@ depends=(
 )
 makedepends=('cargo' 'git' 'pkgconf')
 optdepends=('xdg-desktop-portal: file chooser integration on desktop environments that use portals')
+options=('!lto')
 source=("$pkgname::git+https://github.com/Rayiumir/gologah.git#tag=v$pkgver")
 sha256sums=('SKIP')
 

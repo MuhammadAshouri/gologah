@@ -1,6 +1,6 @@
 pkgbase = gologah
 	pkgdesc = Desktop app for finding system bottlenecks and checking game requirements
-	pkgver = 1.1.0
+	pkgver = 1.2.1
 	pkgrel = 1
 	url = https://github.com/Rayiumir/gologah
 	arch = x86_64
@@ -17,7 +17,8 @@ pkgbase = gologah
 	depends = vulkan-icd-loader
 	depends = wayland
 	optdepends = xdg-desktop-portal: file chooser integration on desktop environments that use portals
-	source = gologah::git+https://github.com/Rayiumir/gologah.git#tag=v1.1.0
+	options = !lto
+	source = gologah::git+https://github.com/Rayiumir/gologah.git#tag=v1.2.1
 	sha256sums = SKIP
 
 pkgname = gologah
