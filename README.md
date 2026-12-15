@@ -114,6 +114,26 @@ sudo apt install ./gologah_*.deb
 
 The package installs Gologah in the applications menu and resolves its declared runtime dependencies.
 
+### Install on Arch Linux
+
+Gologah is available in the [AUR](https://aur.archlinux.org/packages/gologah) for Arch Linux and Arch-based distributions (Manjaro, EndeavourOS, CachyOS, etc.):
+
+```bash
+# Using yay
+yay -S gologah
+
+# Using paru
+paru -S gologah
+```
+
+Or build and install manually with `makepkg`:
+
+```bash
+git clone https://aur.archlinux.org/gologah.git
+cd gologah
+makepkg -si
+```
+
 ### Requirements
 
 - [Rust](https://rustup.rs), stable toolchain. The project uses edition 2024.
