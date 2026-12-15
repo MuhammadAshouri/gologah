@@ -1,3 +1,4 @@
+pub mod drivers;
 pub mod games;
 pub mod monitor;
 pub mod settings;
