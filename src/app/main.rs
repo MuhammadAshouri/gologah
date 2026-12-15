@@ -54,6 +54,7 @@ pub enum Tab {
     Steam,
     Settings,
     Software,
+    Drivers,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,6 +128,13 @@ pub struct State {
     pub sw_search: TextEdit,
     apps_rx: Option<Receiver<Result<Vec<gologah::software::InstalledApp>, String>>>,
     uninstall_rx: Option<Receiver<(String, Result<(), String>)>>,
+    // Driver / firmware update page
+    pub drivers: Vec<gologah::drivers::DriverInfo>,
+    pub drivers_loading: bool,
+    pub driver_error: Option<String>,
+    pub dw_search: TextEdit,
+    drivers_rx: Option<Receiver<Result<Vec<gologah::drivers::DriverInfo>, String>>>,
+    driver_rx: Option<Receiver<(String, Result<(), String>)>>,
 }
 
 fn init() -> State {
@@ -175,6 +183,12 @@ fn init() -> State {
         sw_search: TextEdit::new(""),
         apps_rx: None,
         uninstall_rx: None,
+        drivers: Vec::new(),
+        drivers_loading: false,
+        driver_error: None,
+        dw_search: TextEdit::new(""),
+        drivers_rx: None,
+        driver_rx: None,
     }
 }
 
@@ -485,6 +499,47 @@ fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    // Drain the driver-detection background thread.
+    if let Some(result) = s.drivers_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        s.drivers_loading = false;
+        s.drivers_rx = None;
+        match result {
+            Ok(drivers) => s.drivers = drivers,
+            Err(e) => s.driver_error = Some(e),
+        }
+        changed = true;
+    }
+    // Drain the driver-update background thread.
+    if let Some((name, result)) = s.driver_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        s.driver_rx = None;
+        match result {
+            Ok(()) => {
+                s.notice = Some(Notice {
+                    ok: true,
+                    text: tf!(
+                        "«{}» با موفقیت به‌روز شد.",
+                        "'{}' was successfully updated.",
+                        name
+                    ),
+                    open: None,
+                });
+                start_drivers_scan(s);
+            }
+            Err(err) => {
+                s.notice = Some(Notice {
+                    ok: false,
+                    text: tf!(
+                        "به‌روزرسانی «{}» ناموفق بود: {}",
+                        "Failed to update '{}': {}",
+                        name,
+                        err
+                    ),
+                    open: None,
+                });
+            }
+        }
+        changed = true;
+    }
     changed
 }
 
@@ -623,12 +678,28 @@ pub fn start_apps_scan(s: &mut State) {
     s.apps_rx = Some(rx);
 }
 
+/// (Re)detect drivers and firmware in the background. Safe to call from any
+/// state; a newer call replaces any still running.
+pub fn start_drivers_scan(s: &mut State) {
+    let Some(wake) = s.waker.clone() else { return };
+    s.drivers_loading = true;
+    s.driver_error = None;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(gologah::drivers::detect)
+            .map_err(|_| "Driver detection panicked".to_string());
+        let _ = tx.send(result);
+        wake();
+    });
+    s.drivers_rx = Some(rx);
+}
+
 /// Uninstall a named application and clear its stored history.
-///
-/// History is cleared immediately (it is fast and non-blocking).
-/// The actual OS uninstall runs on a background thread so the UI stays
-/// responsive while pkexec waits for the user's password.  The result
-/// is delivered back through `uninstall_rx` and shown as a notice.
+//
+// History is cleared immediately (it is fast and non-blocking).
+// The actual OS uninstall runs on a background thread so the UI stays
+// responsive while pkexec waits for the user's password.  The result
+// is delivered back through `uninstall_rx` and shown as a notice.
 pub fn delete_installed_app(s: &mut State, name: String) {
     // Clear stored history immediately.
     let steam_appid = s
@@ -685,6 +756,51 @@ pub fn delete_installed_app(s: &mut State, name: String) {
         wake();
     });
     s.uninstall_rx = Some(rx);
+}
+
+/// Ask the OS to update `driver`, running the blocking command on a
+/// background thread and reporting the outcome as a notice. Firmware updates
+/// go through fwupd; graphics drivers are opened at the vendor's site from the
+/// page itself, so this is reached for `DriverAction::Update` only.
+pub fn update_driver(s: &mut State, name: String) {
+    let Some(driver) = s.drivers.iter().find(|d| d.name == name).cloned() else {
+        s.notice = Some(Notice {
+            ok: false,
+            text: t("درایور پیدا نشد", "Driver not found").into(),
+            open: None,
+        });
+        return;
+    };
+
+    let is_firmware_update = driver.action == gologah::drivers::DriverAction::Update;
+
+    s.notice = Some(Notice {
+        ok: true,
+        text: if is_firmware_update {
+            tf!(
+                "در حال به‌روزرسانی «{}»… لطفاً پنجره‌ی تأیید رمز عبور سیستم را تأیید کنید.",
+                "Updating '{}'… confirm the system password prompt if one appears.",
+                name
+            )
+        } else {
+            tf!(
+                "صفحه‌ی دانلود «{}» در مرورگر باز می‌شود.",
+                "Opening the download page for '{}' in your browser.",
+                name
+            )
+        },
+        open: None,
+    });
+
+    let Some(wake) = s.waker.clone() else { return };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let driver_clone = driver.clone();
+    std::thread::spawn(move || {
+        let result = gologah::drivers::update(&driver_clone);
+        let _ = tx.send((name, result));
+        wake();
+    });
+    s.driver_rx = Some(rx);
 }
 
 pub fn set_monitor_retention(s: &mut State, days: u16) {
@@ -921,6 +1037,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer: Vec<El> = Vec::new();
     let body = match (&s.sys, &s.analysis) {
         _ if s.tab == Tab::Software => pages::software::view(s, &p, &kit),
+        _ if s.tab == Tab::Drivers => pages::drivers::view(s, &p, &kit),
         (Some(sys), Some(a)) => match s.tab {
             Tab::System => pages::system::view(s, sys, a, &p),
             Tab::Monitor => pages::monitor::view(s, &p),
@@ -928,6 +1045,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Tab::Steam => pages::steam::view(s, &p, &kit),
             Tab::Settings => pages::settings::view(s, &p, &kit),
             Tab::Software => unreachable!(),
+            Tab::Drivers => unreachable!(),
         },
         _ => col()
             .w_full()
@@ -1079,6 +1197,34 @@ fn header(s: &State, p: &style::Pal, kit: &Kit, layer: &mut Vec<El>) -> El {
                             s.tab = Tab::Software;
                             if s.installed_apps.is_empty() && !s.apps_loading {
                                 start_apps_scan(s);
+                            }
+                        })
+                })
+                .child({
+                    let on = s.tab == Tab::Drivers;
+                    rune::el()
+                        .key("tab-drivers")
+                        .role("tab")
+                        .label(t("درایورها", "Drivers").to_string())
+                        .focusable(true)
+                        .px(14.0)
+                        .py(6.0)
+                        .radius(8.0)
+                        .fill(if on {
+                            p.accent_soft
+                        } else {
+                            rune::Color { a: 0.0, ..p.bg }
+                        })
+                        .hover_fill(p.accent_soft)
+                        .child(
+                            text(t("درایورها", "Drivers"))
+                                .font(if on { SMALL_STRONG } else { style::SMALL })
+                                .color(if on { p.accent } else { p.text }),
+                        )
+                        .on_press(|s: &mut State| {
+                            s.tab = Tab::Drivers;
+                            if s.drivers.is_empty() && !s.drivers_loading {
+                                start_drivers_scan(s);
                             }
                         })
                 })

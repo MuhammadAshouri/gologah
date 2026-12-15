@@ -3,6 +3,7 @@
 pub mod analyze;
 pub mod benchmark;
 pub mod db;
+pub mod drivers;
 pub mod games;
 pub mod hw;
 pub mod i18n;
