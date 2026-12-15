@@ -1054,7 +1054,6 @@ fn header(s: &State, p: &style::Pal, kit: &Kit, layer: &mut Vec<El>) -> El {
                     t("جستجو در استیم", "Steam search"),
                     Tab::Steam,
                 ))
-                .child(tab("tab-settings", t("تنظیمات", "Settings"), Tab::Settings))
                 .child({
                     let on = s.tab == Tab::Software;
                     rune::el()
@@ -1082,7 +1081,8 @@ fn header(s: &State, p: &style::Pal, kit: &Kit, layer: &mut Vec<El>) -> El {
                                 start_apps_scan(s);
                             }
                         })
-                }),
+                })
+                .child(tab("tab-settings", t("تنظیمات", "Settings"), Tab::Settings)),
         )
         .child(lang)
 }
