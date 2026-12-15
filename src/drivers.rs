@@ -324,6 +324,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn nvidia_version_parses_proc_file() {
         // /proc/driver/nvidia/version does not exist here, so expect None.
         assert!(nvidia_version().is_none());
