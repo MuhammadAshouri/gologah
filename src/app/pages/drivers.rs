@@ -100,6 +100,19 @@ fn driver_row(driver: &DriverInfo, idx: usize, p: &Pal) -> El {
     let status = driver.status;
     let action = driver.action;
     let version = driver.version.clone();
+    let available_version = driver.available_version.clone();
+    let vendor = driver.vendor.clone();
+
+    let model = match &vendor {
+        Some(v) if !v.is_empty() => format!("{v} — {name}"),
+        _ => name.clone(),
+    };
+
+    let version_label = match (&version, &available_version) {
+        (Some(cur), Some(avail)) if avail != cur => format!("{cur} → {avail}"),
+        (Some(cur), _) => format!("v{cur}"),
+        _ => String::new(),
+    };
 
     let key_s: &'static str = Box::leak(format!("drv-row-{idx}").into_boxed_str());
     let act_s: &'static str = Box::leak(format!("drv-act-{idx}").into_boxed_str());
@@ -114,19 +127,23 @@ fn driver_row(driver: &DriverInfo, idx: usize, p: &Pal) -> El {
                 .center_y()
                 .flex_wrap()
                 .child(
-                    text(&name)
+                    text(&model)
                         .font(BODY_STRONG)
                         .color(p.text)
                         .dir(Direction::Ltr)
                         .truncate(),
                 )
                 .child(kind_badge(kind, p))
-                .children(version.as_ref().map(|v| {
-                    text(format!("v{v}"))
-                        .font(SMALL)
-                        .color(p.muted)
-                        .dir(Direction::Ltr)
-                })),
+                .children(if version_label.is_empty() {
+                    None
+                } else {
+                    Some(
+                        text(version_label)
+                            .font(SMALL)
+                            .color(p.muted)
+                            .dir(Direction::Ltr),
+                    )
+                }),
         )
         .child(
             text(match status {

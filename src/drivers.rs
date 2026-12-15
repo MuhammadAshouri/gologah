@@ -20,6 +20,10 @@ pub struct DriverInfo {
     pub kind: DriverKind,
     /// Detected version, when we could read it.
     pub version: Option<String>,
+    /// Version available for update, when different from `version`.
+    pub available_version: Option<String>,
+    /// Vendor name, when known (e.g. "ASUS", "Samsung").
+    pub vendor: Option<String>,
     /// Whether a newer version is believed to exist.
     pub status: DriverStatus,
     /// What the "Update" button does.
@@ -160,6 +164,8 @@ fn gpu_drivers() -> Vec<DriverInfo> {
             name: format!("{} driver", name),
             kind: DriverKind::Gpu,
             version,
+            available_version: None,
+            vendor: None,
             status: DriverStatus::Unknown,
             action,
             vendor_url,
@@ -257,6 +263,8 @@ fn firmware() -> Vec<DriverInfo> {
         return out;
     };
     for dev in devices {
+        let name = dev.get("Name").and_then(|v| v.as_str()).unwrap_or("");
+        let vendor = dev.get("Vendor").and_then(|v| v.as_str());
         let summary = dev.get("Summary").and_then(|v| v.as_str()).unwrap_or("");
         let current = dev.get("Version").and_then(|v| v.as_str());
         let available = dev.get("VersionAvailable").and_then(|v| v.as_str());
@@ -283,13 +291,17 @@ fn firmware() -> Vec<DriverInfo> {
             DriverAction::VendorSite
         };
         out.push(DriverInfo {
-            name: if summary.is_empty() {
-                "Firmware device".into()
-            } else {
+            name: if !name.is_empty() {
+                name.into()
+            } else if !summary.is_empty() {
                 summary.into()
+            } else {
+                "Firmware device".into()
             },
             kind,
             version: current.map(str::to_string),
+            available_version: available.map(str::to_string),
+            vendor: vendor.map(str::to_string),
             status,
             action,
             vendor_url: None,
@@ -373,6 +385,8 @@ mod tests {
                 name: "Zebra driver".into(),
                 kind: DriverKind::Gpu,
                 version: None,
+                available_version: None,
+                vendor: None,
                 status: DriverStatus::Unknown,
                 action: DriverAction::Update,
                 vendor_url: None,
@@ -381,6 +395,8 @@ mod tests {
                 name: "Apple BIOS".into(),
                 kind: DriverKind::Firmware,
                 version: None,
+                available_version: None,
+                vendor: None,
                 status: DriverStatus::Unknown,
                 action: DriverAction::Update,
                 vendor_url: None,
