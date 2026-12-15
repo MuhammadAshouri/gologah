@@ -135,16 +135,13 @@ fn firmware_update() -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-fn firmware_update() -> Result<(), String> {
-    Err("Driver updates are not scriptable on this system.".into())
-}
-
 // ───────────────────────────── GPU drivers ─────────────────────────────
 
 fn gpu_drivers() -> Vec<DriverInfo> {
     let mut out = Vec::new();
-    let Ok(gpus) = Gpus::new_with_refreshed_list() else { return out };
+    let Ok(gpus) = Gpus::new_with_refreshed_list() else {
+        return out;
+    };
     for g in &gpus {
         let vendor = g.vendor().unwrap_or("");
         let name = g.model().unwrap_or(vendor);
@@ -204,6 +201,7 @@ fn gpu_version(_vendor: &str) -> Option<String> {
 }
 
 // NVIDIA exposes its driver version in /proc on Linux.
+#[cfg(target_os = "linux")]
 fn nvidia_version() -> Option<String> {
     let text = std::fs::read_to_string("/proc/driver/nvidia/version").ok()?;
     // "NVIDIA UNIX x86_64 Kernel Module  550.54.14  Wed Mar 13 20:47:14 UTC 2024"
@@ -216,8 +214,12 @@ fn nvidia_version() -> Option<String> {
     None
 }
 
+#[cfg(target_os = "linux")]
 fn modinfo_version(module: &str) -> Option<String> {
-    let output = std::process::Command::new("modinfo").args([module]).output().ok()?;
+    let output = std::process::Command::new("modinfo")
+        .args([module])
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -258,10 +260,11 @@ fn firmware() -> Vec<DriverInfo> {
         let summary = dev.get("Summary").and_then(|v| v.as_str()).unwrap_or("");
         let current = dev.get("Version").and_then(|v| v.as_str());
         let available = dev.get("VersionAvailable").and_then(|v| v.as_str());
-        let updatable = dev.get("Updatable").and_then(|v| v.as_bool()).unwrap_or(false);
-        let kind = if summary
-            .to_ascii_lowercase()
-            .contains("bios")
+        let updatable = dev
+            .get("Updatable")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let kind = if summary.to_ascii_lowercase().contains("bios")
             || summary.to_ascii_lowercase().contains("uefi")
             || summary.to_ascii_lowercase().contains("firmware")
         {

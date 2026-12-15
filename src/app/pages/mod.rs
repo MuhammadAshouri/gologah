@@ -1,10 +1,10 @@
+pub mod drivers;
 pub mod games;
 pub mod monitor;
 pub mod settings;
 pub mod software;
 pub mod steam;
 pub mod system;
-pub mod drivers;
 
 use rune::{El, ScrollSpec, col};
 

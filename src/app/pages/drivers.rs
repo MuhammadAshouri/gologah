@@ -56,15 +56,21 @@ pub fn view(s: &State, p: &Pal, kit: &Kit) -> El {
         )
     } else if s.drivers.is_empty() {
         col().w_full().child(
-            text(t("هیچ درایور یا فیرم‌ور پیدا نشد.", "No drivers or firmware found."))
-                .font(BODY)
-                .color(p.muted),
+            text(t(
+                "هیچ درایور یا فیرم‌ور پیدا نشد.",
+                "No drivers or firmware found.",
+            ))
+            .font(BODY)
+            .color(p.muted),
         )
     } else if visible.is_empty() {
         col().w_full().child(
-            text(t("نتیجه‌ای برای این جستجو نیست.", "No results match your search."))
-                .font(BODY)
-                .color(p.muted),
+            text(t(
+                "نتیجه‌ای برای این جستجو نیست.",
+                "No results match your search.",
+            ))
+            .font(BODY)
+            .color(p.muted),
         )
     } else {
         let mut list = col().w_full().gap(6.0);
@@ -120,7 +126,7 @@ fn driver_row(driver: &DriverInfo, idx: usize, p: &Pal) -> El {
                         .font(SMALL)
                         .color(p.muted)
                         .dir(Direction::Ltr)
-                }))
+                })),
         )
         .child(
             text(match status {
@@ -135,8 +141,7 @@ fn driver_row(driver: &DriverInfo, idx: usize, p: &Pal) -> El {
 
     let updated = matches!(status, DriverStatus::UpToDate);
     let action_btn = if updated {
-        el()
-            .key(act_s)
+        el().key(act_s)
             .role("button")
             .label(t("به‌روز شده است", "Updated").to_string())
             .focusable(true)
@@ -162,17 +167,14 @@ fn driver_row(driver: &DriverInfo, idx: usize, p: &Pal) -> El {
         }
     };
 
-    card(p)
-        .key(key_s)
-        .w_full()
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .center_y()
-                .child(name_col)
-                .child(action_btn),
-        )
+    card(p).key(key_s).w_full().child(
+        row()
+            .w_full()
+            .gap(12.0)
+            .center_y()
+            .child(name_col)
+            .child(action_btn),
+    )
 }
 
 // ── badges ─────────────────────────────────────────────────────────────
@@ -183,8 +185,7 @@ fn kind_badge(kind: DriverKind, p: &Pal) -> El {
         DriverKind::Motherboard => (t("مادربرد", "Motherboard"), p.warn),
         DriverKind::Firmware => (t("فیرم‌ور", "Firmware"), p.accent),
     };
-    el()
-        .px(7.0)
+    el().px(7.0)
         .py(1.0)
         .radius(8.0)
         .fill(Color { a: 0.15, ..c })
