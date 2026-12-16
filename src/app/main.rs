@@ -16,6 +16,7 @@ mod update_ui;
 use gologah::analyze::{self, Analysis};
 use gologah::games::{self, Evaluation, Game, installed::InstalledGame};
 use gologah::hw::{self, SystemInfo};
+use gologah::hwtest::{self, TestKind, TestResult, TestState};
 use gologah::i18n::{self, Lang, t};
 use gologah::monitor::{self, Diagnosis, Sample, Sampler};
 use gologah::storage::{MonitorSession, Storage};
@@ -55,6 +56,7 @@ pub enum Tab {
     Settings,
     Software,
     Drivers,
+    HardwareTest,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,6 +137,13 @@ pub struct State {
     pub dw_search: TextEdit,
     drivers_rx: Option<Receiver<Result<Vec<gologah::drivers::DriverInfo>, String>>>,
     driver_rx: Option<Receiver<(String, Result<(), String>)>>,
+    // Hardware stress test
+    pub hwtest_state: TestState,
+    pub hwtest_result: Option<TestResult>,
+    pub hwtest_kind: TestKind,
+    pub hwtest_duration_secs: u64,
+    pub hwtest_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub hwtest_rx: Option<Receiver<TestResult>>,
 }
 
 fn init() -> State {
@@ -189,6 +198,12 @@ fn init() -> State {
         dw_search: TextEdit::new(""),
         drivers_rx: None,
         driver_rx: None,
+        hwtest_state: TestState::Idle,
+        hwtest_result: None,
+        hwtest_kind: TestKind::Cpu,
+        hwtest_duration_secs: 60,
+        hwtest_stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        hwtest_rx: None,
     }
 }
 
@@ -372,6 +387,7 @@ pub fn save_report(s: &State, path: &Path) -> std::io::Result<()> {
         unknown_installed: &unknown,
         monitor: summary.as_ref(),
         monitor_samples: &samples,
+        hwtest: s.hwtest_result.as_ref(),
     });
     std::fs::write(path, html)
 }
@@ -537,6 +553,20 @@ fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
                     open: None,
                 });
             }
+        }
+        changed = true;
+    }
+    // Drain the hardware-test background thread.
+    if let Some(result) = s.hwtest_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        s.hwtest_rx = None;
+        s.hwtest_state = TestState::Completed;
+        s.hwtest_result = Some(result.clone());
+        s.hwtest_kind = result.kind;
+        s.hwtest_duration_secs = result.duration_secs as u64;
+        if let Some(storage) = &s.storage {
+            let _ = storage
+                .start_hwtest_session(result.kind)
+                .and_then(|id| storage.stop_hwtest_session(id, &result));
         }
         changed = true;
     }
@@ -803,6 +833,31 @@ pub fn update_driver(s: &mut State, name: String) {
     s.driver_rx = Some(rx);
 }
 
+/// Start a hardware stress test on a background thread. The result is
+/// delivered through `hwtest_rx` and picked up by `poll`.
+pub fn start_hwtest(s: &mut State, kind: TestKind, duration_secs: u64) {
+    let Some(wake) = s.waker.clone() else { return };
+    s.hwtest_state = TestState::Running;
+    s.hwtest_result = None;
+    s.hwtest_stop
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let stop = s.hwtest_stop.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = hwtest::run_test(kind, duration_secs, stop);
+        let _ = tx.send(result);
+        wake();
+    });
+    s.hwtest_rx = Some(rx);
+}
+
+/// Request an in-progress hardware test to stop.
+pub fn stop_hwtest(s: &mut State) {
+    s.hwtest_stop
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    s.hwtest_state = TestState::Cancelled;
+}
+
 pub fn set_monitor_retention(s: &mut State, days: u16) {
     s.settings.monitor_retention_days = days;
     persist(s);
@@ -1046,6 +1101,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Tab::Settings => pages::settings::view(s, &p, &kit),
             Tab::Software => unreachable!(),
             Tab::Drivers => unreachable!(),
+            Tab::HardwareTest => pages::hwtest::view(s, &p),
         },
         _ => col()
             .w_full()
@@ -1226,6 +1282,31 @@ fn header(s: &State, p: &style::Pal, kit: &Kit, layer: &mut Vec<El>) -> El {
                             if s.drivers.is_empty() && !s.drivers_loading {
                                 start_drivers_scan(s);
                             }
+                        })
+                })
+                .child({
+                    let on = s.tab == Tab::HardwareTest;
+                    rune::el()
+                        .key("tab-hardware-test")
+                        .role("tab")
+                        .label(t("تست سخت‌افزار", "Hardware test").to_string())
+                        .focusable(true)
+                        .px(14.0)
+                        .py(6.0)
+                        .radius(8.0)
+                        .fill(if on {
+                            p.accent_soft
+                        } else {
+                            rune::Color { a: 0.0, ..p.bg }
+                        })
+                        .hover_fill(p.accent_soft)
+                        .child(
+                            text(t("تست سخت‌افزار", "Hardware test"))
+                                .font(if on { SMALL_STRONG } else { style::SMALL })
+                                .color(if on { p.accent } else { p.text }),
+                        )
+                        .on_press(|s: &mut State| {
+                            s.tab = Tab::HardwareTest;
                         })
                 })
                 .child(tab("tab-settings", t("تنظیمات", "Settings"), Tab::Settings)),
