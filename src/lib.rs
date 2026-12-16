@@ -6,6 +6,7 @@ pub mod db;
 pub mod drivers;
 pub mod games;
 pub mod hw;
+pub mod hwtest;
 pub mod i18n;
 pub mod monitor;
 pub mod report;

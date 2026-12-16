@@ -33,6 +33,7 @@
 ## Features
 
 - **Hardware detection:** CPU (model, cores, threads), all detected GPUs with stable adapter identities and VRAM, RAM, swap, and disks (SSD or HDD).
+- **Hardware stress test:** loads the CPU, RAM and disk while sampling CPU and GPU temperatures, then compares peak and average temperatures against standard safe benchmarks (idle/load/warning/critical) with a pass/fail verdict.
 - **Bottleneck analysis:** CPU/GPU balance, RAM and VRAM shortage, core count, mechanical or nearly full disks, and the graphics preset to expect at 1080p.
 - **Live monitor:** samples CPU (total and busiest core), a selected GPU, VRAM, RAM, disk activity and CPU temperature every second. It draws a 90-second chart, diagnoses the bottleneck from the last 30 seconds, and can save sessions to local SQLite for CSV export and reports.
 - **Installed games:** finds **Steam** (all libraries) and **Epic Games** titles and compares your system with each game's official minimum and recommended specs.
@@ -137,7 +138,7 @@ cargo run
 
 ## Using the app
 
-The app has five pages, chosen from the bar at the top. Change the language from the dropdown in the corner of the header.
+The app has six pages, chosen from the bar at the top. Change the language from the dropdown in the corner of the header.
 
 ### 1. System
 
@@ -155,7 +156,22 @@ Leave the app open while you play. Current usage is shown with a 90-second chart
 
 Choose **Auto · busiest** to follow the adapter with the highest reported load, or select a detected GPU. Start a recording session to keep its samples in the local database; saved sessions can be reviewed and exported as CSV. The GPU choice controls telemetry and history labels. Use your operating system or driver settings to assign a game to an adapter.
 
-### 3. Games
+### 3. Hardware test
+
+Runs a controlled stress test while sampling temperatures. Choose **CPU**, **RAM**, **Disk** or **Full** and a duration, then click **Start test**. The app loads the selected parts (multi-threaded compute for CPU, memory allocation for RAM, file I/O for disk) and reads CPU/GPU temperature sensors every half second.
+
+When the test finishes, peak and average temperatures are compared against standard safe ranges:
+
+| Band | CPU | GPU |
+|------|-----|-----|
+| Idle | 30–50 °C | 30–55 °C |
+| Under load | 60–85 °C | 60–85 °C |
+| Warning | ≥ 90 °C | ≥ 90 °C |
+| Critical | ≥ 95 °C | ≥ 95 °C |
+
+Results are marked **passed** when nothing exceeds the warning threshold, and are saved locally. Past tests are listed on the page and included in the HTML report.
+
+### 4. Games
 
 Lists installed games and the games in the built-in database. Each game shows its overall verdict, the limiting part, and the expected quality (for example "Low · ~30 FPS @1080p"). Click a game to open a part-by-part comparison against the minimum and recommended specs. Select the GPU profile to match FPS observations; the app only displays an estimate when the imported records match the game, hardware and settings exactly.
 
@@ -167,11 +183,11 @@ Lists installed games and the games in the built-in database. Each game shows it
 | Exceeds | Headroom for higher settings |
 | Unknown | A part wasn't found in the database |
 
-### 4. Steam search
+### 5. Steam search
 
 Type a game name (English names work best) and press Enter. Pick a game from the results to see the full comparison, along with the original requirement text from Steam. **Open in Steam** opens the game's store page in your browser.
 
-### 5. Settings
+### 6. Settings
 
 - **Hardware detection:** if the CPU or GPU was detected wrongly, type the model (for example `i5-12400` or `RTX 3060`) and click **Apply and detect again**. **Back to automatic** clears it.
 - **More games:** add a JSON file with your own games. The format is described in [Adding games](#adding-games).

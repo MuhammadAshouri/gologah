@@ -1,6 +1,7 @@
 use crate::benchmark::{
     BenchmarkBundle, BenchmarkObservation, ComponentScoreObservation, FpsEstimate, FpsQuery,
 };
+use crate::hwtest::{TestKind, TestResult, TempSample};
 use crate::monitor::Sample;
 use crate::steam::SteamGame;
 use anyhow::{Context, Result};
@@ -8,7 +9,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 pub struct Storage {
     connection: Connection,
@@ -21,6 +22,16 @@ pub struct MonitorSession {
     pub started_at: String,
     pub ended_at: Option<String>,
     pub sample_count: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct HwTestSession {
+    pub id: i64,
+    pub kind: TestKind,
+    pub started_at: String,
+    pub ended_at: String,
+    pub duration_secs: f32,
+    pub passed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +210,90 @@ impl Storage {
     pub fn delete_monitor_session(&self, id: i64) -> Result<()> {
         self.connection
             .execute("DELETE FROM monitor_sessions WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Start a hardware test session and return its id.
+    pub fn start_hwtest_session(&self, kind: TestKind) -> Result<i64> {
+        self.connection.execute(
+            "INSERT INTO hwtest_sessions (kind, started_at) VALUES (?1, ?2)",
+            rusqlite::params![kind as i32, timestamp_now()?],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    /// Stop a hardware test session, writing its summary.
+    pub fn stop_hwtest_session(&self, id: i64, result: &TestResult) -> Result<()> {
+        self.connection.execute(
+            "UPDATE hwtest_sessions SET ended_at = ?1, duration_secs = ?2, passed = ?3 WHERE id = ?4 AND ended_at IS NULL",
+            rusqlite::params![result.ended_at, result.duration_secs, result.passed, id],
+        )?;
+        Ok(())
+    }
+
+    /// Record one temperature / load sample for a hwtest session.
+    pub fn record_hwtest_sample(&self, session_id: i64, sample: &TempSample) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO hwtest_samples (
+                session_id, captured_at, cpu_temp, gpu_temp, cpu_util
+            ) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                session_id,
+                sample.captured_at,
+                sample.cpu_temp,
+                sample.gpu_temp,
+                sample.cpu_util,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// List hwtest sessions, newest first.
+    pub fn hwtest_sessions(&self, limit: usize) -> Result<Vec<HwTestSession>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, kind, started_at, ended_at, duration_secs, passed
+             FROM hwtest_sessions ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map([limit as i64], |row| {
+            Ok(HwTestSession {
+                id: row.get(0)?,
+                kind: match row.get::<_, i32>(1)? {
+                    0 => TestKind::Cpu,
+                    1 => TestKind::Ram,
+                    2 => TestKind::Disk,
+                    _ => TestKind::Full,
+                },
+                started_at: row.get(2)?,
+                ended_at: row.get(3)?,
+                duration_secs: row.get(4)?,
+                passed: row.get(5)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Samples for one hwtest session.
+    pub fn hwtest_samples(&self, session_id: i64) -> Result<Vec<TempSample>> {
+        let mut statement = self.connection.prepare(
+            "SELECT captured_at, cpu_temp, gpu_temp, cpu_util
+             FROM hwtest_samples WHERE session_id = ?1 ORDER BY id",
+        )?;
+        let rows = statement.query_map([session_id], |row| {
+            Ok(TempSample {
+                captured_at: row.get(0)?,
+                cpu_temp: row.get(1)?,
+                gpu_temp: row.get(2)?,
+                cpu_util: row.get(3)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    pub fn delete_hwtest_session(&self, id: i64) -> Result<()> {
+        self.connection
+            .execute("DELETE FROM hwtest_sessions WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -593,6 +688,30 @@ impl Storage {
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             transaction.commit()?;
         }
+        if version <= 4 && version > 0 {
+            let transaction = connection.unchecked_transaction()?;
+            transaction.execute_batch(
+                "CREATE TABLE hwtest_sessions (
+                    id INTEGER PRIMARY KEY,
+                    kind INTEGER NOT NULL,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT NOT NULL,
+                    duration_secs REAL NOT NULL,
+                    passed INTEGER NOT NULL
+                );
+                CREATE TABLE hwtest_samples (
+                    id INTEGER PRIMARY KEY,
+                    session_id INTEGER NOT NULL REFERENCES hwtest_sessions(id) ON DELETE CASCADE,
+                    captured_at TEXT NOT NULL,
+                    cpu_temp REAL,
+                    gpu_temp REAL,
+                    cpu_util REAL NOT NULL
+                );
+                CREATE INDEX hwtest_samples_session_time ON hwtest_samples(session_id, captured_at);",
+            )?;
+            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            transaction.commit()?;
+        }
         Ok(())
     }
 }
@@ -656,7 +775,7 @@ mod tests {
                 .connection()
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
             let tables: i64 = storage.connection().query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('monitor_samples', 'steam_cache', 'benchmark_observations', 'game_profiles')",
                 [],
@@ -669,7 +788,7 @@ mod tests {
             .connection()
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         drop(storage);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("sqlite3-wal"));
@@ -930,7 +1049,7 @@ mod tests {
             [],
             |row| row.get(0),
         ).unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         assert_eq!(max_column, 1);
         drop(storage);
         let _ = std::fs::remove_file(path);

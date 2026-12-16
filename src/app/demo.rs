@@ -3,6 +3,7 @@
 
 use crate::{GameFilter, HISTORY, State, Tab, recompute};
 use gologah::hw::{CpuInfo, DiskInfo, GpuInfo, SystemInfo};
+use gologah::hwtest::{TestKind, TestResult, TestState, TempStatus};
 use gologah::i18n::{self, Lang};
 use gologah::monitor::Sample;
 
@@ -47,6 +48,7 @@ pub const SCENES: &[Scene] = &[
         fill(s, Tab::System, false);
         s.lang_open = true;
     }),
+    ("hwtest", |s| hwtest_scene(s, false)),
 ];
 
 // Steam tab with a loaded result, built from a Steam-shaped payload so the
@@ -180,4 +182,26 @@ fn fill(s: &mut State, tab: Tab, english: bool) {
         })
         .collect();
     recompute(s);
+}
+
+// Hardware test demo scene with a completed full test result.
+fn hwtest_scene(s: &mut State, english: bool) {
+    fill(s, Tab::HardwareTest, english);
+    s.hwtest_state = TestState::Completed;
+    s.hwtest_result = Some(TestResult {
+        id: 1,
+        kind: TestKind::Full,
+        started_at: "2026-12-15T20:00:00Z".into(),
+        ended_at: "2026-12-15T20:01:00Z".into(),
+        duration_secs: 60.0,
+        samples: vec![],
+        max_cpu_temp: Some(78.0),
+        avg_cpu_temp: Some(72.0),
+        max_gpu_temp: Some(74.0),
+        avg_gpu_temp: Some(69.0),
+        max_cpu_util: 91.0,
+        cpu_status: TempStatus::Normal,
+        gpu_status: Some(TempStatus::Normal),
+        passed: true,
+    });
 }

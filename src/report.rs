@@ -2,8 +2,8 @@
 
 use crate::analyze::{Analysis, Severity};
 use crate::games::{Evaluation, Status, installed::InstalledGame};
-use crate::hw::SystemInfo;
-use crate::hw::gib;
+use crate::hw::{SystemInfo, gib};
+use crate::hwtest::{TestKind, TestResult, TempStatus};
 use crate::i18n::{is_en, t};
 use crate::monitor::{Sample, Summary};
 use std::fmt::Write;
@@ -76,6 +76,7 @@ pub struct ReportInput<'a> {
     pub unknown_installed: &'a [&'a InstalledGame],
     pub monitor: Option<&'a Summary>,
     pub monitor_samples: &'a [Sample],
+    pub hwtest: Option<&'a TestResult>,
 }
 
 pub fn render(r: &ReportInput) -> String {
@@ -203,6 +204,66 @@ th{{color:var(--mut);font-weight:600}}.ltr{{direction:ltr;unicode-bidi:isolate}}
                 adv = esc(&d.advice)
             );
         }
+    }
+
+    // Hardware test results
+    if let Some(r) = r.hwtest {
+        let status_color = match r.cpu_status {
+            TempStatus::Critical => "crit",
+            TempStatus::Warning => "crit",
+            TempStatus::Hot => "warn",
+            TempStatus::Warm => "info",
+            TempStatus::Normal | TempStatus::Cool => "ok",
+        };
+        let status_text = if r.passed { "Test passed" } else { "Test completed with warnings" };
+        let _ = write!(
+            h,
+            "<h2>{}</h2><div class=\"card f {c}\"><span class=\"tag {c}\">{kind_label}</span> {status}</div>",
+            t("نتیجه‌ی تست سخت‌افزار", "Hardware test result"),
+            c = status_color,
+            kind_label = t("پردازنده، رم و دیسک", "CPU, RAM and disk"),
+            status = esc(status_text)
+        );
+        let _ = write!(
+            h,
+            r#"<div class="card"><div class="grid">
+            <div class="card"><div class="k">{}</div><div class="v ltr">{:.1}</div><div class="mut">{}</div></div>
+            <div class="card"><div class="k">{}</div><div class="v ltr">{}</div><div class="mut">{}</div></div>
+            <div class="card"><div class="k">{}</div><div class="v ltr">{:.1}</div><div class="mut">{}</div></div>
+            <div class="card"><div class="k">{}</div><div class="v ltr">{:.1} °C</div><div class="mut">{}</div></div>
+            <div class="card"><div class="k">{}</div><div class="v ltr">{:.1} °C</div><div class="mut">{}</div></div>
+            </div></div>"#,
+            t("حداکثر بار پردازنده", "Peak CPU load"),
+            r.max_cpu_util,
+            t("درصد", "%"),
+            t("نوع تست", "Test kind"),
+            match r.kind {
+                TestKind::Cpu => t("پردازنده", "CPU"),
+                TestKind::Ram => t("رم", "RAM"),
+                TestKind::Disk => t("دیسک", "Disk"),
+                TestKind::Full => t("کامل", "Full"),
+            },
+            t("تست‌های پردازنده، رم و دیسک", "CPU, RAM and disk tests"),
+            t("مدت", "Duration"),
+            r.duration_secs,
+            t("ثانیه", "s"),
+            t("حداکثر دما CPU", "Peak CPU temp"),
+            r.max_cpu_temp.unwrap_or(0.0),
+            match r.max_cpu_temp {
+                Some(temp) if temp >= 95.0 => t("خطرناک", "Critical"),
+                Some(temp) if temp >= 90.0 => t("هشدار", "Warning"),
+                Some(_) => t("عادی", "Normal"),
+                None => t("نامشخص", "n/a"),
+            },
+            t("حداکثر دما GPU", "Peak GPU temp"),
+            r.max_gpu_temp.unwrap_or(0.0),
+            match r.max_gpu_temp {
+                Some(temp) if temp >= 95.0 => t("خطرناک", "Critical"),
+                Some(temp) if temp >= 90.0 => t("هشدار", "Warning"),
+                Some(_) => t("عادی", "Normal"),
+                None => t("نامشخص", "n/a"),
+            },
+        );
     }
 
     // Games
