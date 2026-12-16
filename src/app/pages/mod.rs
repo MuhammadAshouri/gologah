@@ -1,5 +1,6 @@
 pub mod drivers;
 pub mod games;
+pub mod health;
 pub mod hwtest;
 pub mod monitor;
 pub mod settings;

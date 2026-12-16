@@ -32,8 +32,9 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use style::{BODY, H1, SMALL, SMALL_STRONG, pal};
+use sysinfo::System;
 
 const FONTS: &[&[u8]] = &[
     include_bytes!("../../assets/fonts/Vazirmatn-Regular.ttf"),
@@ -57,6 +58,7 @@ pub enum Tab {
     Software,
     Drivers,
     HardwareTest,
+    Health,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,6 +146,11 @@ pub struct State {
     pub hwtest_duration_secs: u64,
     pub hwtest_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub hwtest_rx: Option<Receiver<TestResult>>,
+    // "More features" dropdown (shown after Settings when the menu bar is full).
+    pub features_open: bool,
+    // Live RAM usage for the health page, refreshed once a second.
+    pub health_mem_used: u64,
+    pub health_mem_tick: Instant,
 }
 
 fn init() -> State {
@@ -204,6 +211,9 @@ fn init() -> State {
         hwtest_duration_secs: 60,
         hwtest_stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         hwtest_rx: None,
+        features_open: false,
+        health_mem_used: 0,
+        health_mem_tick: Instant::now(),
     }
 }
 
@@ -569,6 +579,14 @@ fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
                 .and_then(|id| storage.stop_hwtest_session(id, &result));
         }
         changed = true;
+    }
+    // Keep the health page's RAM usage fresh (once a second).
+    if s.health_mem_tick.elapsed() >= Duration::from_secs(1) {
+        if let Ok(mut sys) = System::new() {
+            sys.refresh_memory();
+            s.health_mem_used = sys.used_memory();
+        }
+        s.health_mem_tick = Instant::now();
     }
     changed
 }
@@ -1099,9 +1117,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             Tab::Games => pages::games::view(s, sys, &p),
             Tab::Steam => pages::steam::view(s, &p, &kit),
             Tab::Settings => pages::settings::view(s, &p, &kit),
-            Tab::Software => unreachable!(),
-            Tab::Drivers => unreachable!(),
+            Tab::Software => pages::software::view(s, &p, &kit),
+            Tab::Drivers => pages::drivers::view(s, &p, &kit),
             Tab::HardwareTest => pages::hwtest::view(s, &p),
+            Tab::Health => pages::health::view(s, &p),
         },
         _ => col()
             .w_full()
@@ -1228,88 +1247,50 @@ fn header(s: &State, p: &style::Pal, kit: &Kit, layer: &mut Vec<El>) -> El {
                     t("جستجو در استیم", "Steam search"),
                     Tab::Steam,
                 ))
+                .child(tab("tab-settings", t("تنظیمات", "Settings"), Tab::Settings))
                 .child({
-                    let on = s.tab == Tab::Software;
-                    rune::el()
-                        .key("tab-software")
-                        .role("tab")
-                        .label(t("نرم‌افزار", "Software").to_string())
-                        .focusable(true)
-                        .px(14.0)
-                        .py(6.0)
-                        .radius(8.0)
-                        .fill(if on {
-                            p.accent_soft
-                        } else {
-                            rune::Color { a: 0.0, ..p.bg }
-                        })
-                        .hover_fill(p.accent_soft)
-                        .child(
-                            text(t("نرم‌افزار", "Software"))
-                                .font(if on { SMALL_STRONG } else { style::SMALL })
-                                .color(if on { p.accent } else { p.text }),
-                        )
-                        .on_press(|s: &mut State| {
-                            s.tab = Tab::Software;
-                            if s.installed_apps.is_empty() && !s.apps_loading {
+                    let software_label = t("نرم افزارها", "Softwares");
+                    let drivers_label = t("درایورها", "Drivers");
+                    let hwtest_label = t("تست سخت‌افزار", "Hardware test");
+                    let health_label = t("سلامت سخت‌افزار", "Hardware health");
+                    let more_label = t("ویژگی‌های بیشتر", "More Features");
+                    let labels = [software_label, drivers_label, hwtest_label, health_label];
+                    let current = match s.tab {
+                        Tab::Software => Some(software_label),
+                        Tab::Drivers => Some(drivers_label),
+                        Tab::HardwareTest => Some(hwtest_label),
+                        Tab::Health => Some(health_label),
+                        _ => Some(more_label),
+                    };
+                    Select::new("features", &labels)
+                        .label(t("ویژگی‌های بیشتر", "More Features"))
+                        .appearance(SelectAppearance::Field)
+                        .width(150.0)
+                        .current(current)
+                        .open(s.features_open)
+                        .on_toggle(|s: &mut State| s.features_open = !s.features_open)
+                        .on_close(|s: &mut State| s.features_open = false)
+                        .on_choose(move |s: &mut State, v: &str, _tx: &mut Tx| {
+                            s.features_open = false;
+                            s.tab = match v {
+                                _ if v == software_label => Tab::Software,
+                                _ if v == drivers_label => Tab::Drivers,
+                                _ if v == hwtest_label => Tab::HardwareTest,
+                                _ if v == health_label => Tab::Health,
+                                _ => s.tab,
+                            };
+                            if s.tab == Tab::Software
+                                && s.installed_apps.is_empty()
+                                && !s.apps_loading
+                            {
                                 start_apps_scan(s);
                             }
-                        })
-                })
-                .child({
-                    let on = s.tab == Tab::Drivers;
-                    rune::el()
-                        .key("tab-drivers")
-                        .role("tab")
-                        .label(t("درایورها", "Drivers").to_string())
-                        .focusable(true)
-                        .px(14.0)
-                        .py(6.0)
-                        .radius(8.0)
-                        .fill(if on {
-                            p.accent_soft
-                        } else {
-                            rune::Color { a: 0.0, ..p.bg }
-                        })
-                        .hover_fill(p.accent_soft)
-                        .child(
-                            text(t("درایورها", "Drivers"))
-                                .font(if on { SMALL_STRONG } else { style::SMALL })
-                                .color(if on { p.accent } else { p.text }),
-                        )
-                        .on_press(|s: &mut State| {
-                            s.tab = Tab::Drivers;
-                            if s.drivers.is_empty() && !s.drivers_loading {
+                            if s.tab == Tab::Drivers && s.drivers.is_empty() && !s.drivers_loading {
                                 start_drivers_scan(s);
                             }
                         })
-                })
-                .child({
-                    let on = s.tab == Tab::HardwareTest;
-                    rune::el()
-                        .key("tab-hardware-test")
-                        .role("tab")
-                        .label(t("تست سخت‌افزار", "Hardware test").to_string())
-                        .focusable(true)
-                        .px(14.0)
-                        .py(6.0)
-                        .radius(8.0)
-                        .fill(if on {
-                            p.accent_soft
-                        } else {
-                            rune::Color { a: 0.0, ..p.bg }
-                        })
-                        .hover_fill(p.accent_soft)
-                        .child(
-                            text(t("تست سخت‌افزار", "Hardware test"))
-                                .font(if on { SMALL_STRONG } else { style::SMALL })
-                                .color(if on { p.accent } else { p.text }),
-                        )
-                        .on_press(|s: &mut State| {
-                            s.tab = Tab::HardwareTest;
-                        })
-                })
-                .child(tab("tab-settings", t("تنظیمات", "Settings"), Tab::Settings)),
+                        .build(kit, layer)
+                }),
         )
         .child(lang)
 }
