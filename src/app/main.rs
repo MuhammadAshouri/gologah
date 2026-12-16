@@ -564,9 +564,9 @@ fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         s.hwtest_kind = result.kind;
         s.hwtest_duration_secs = result.duration_secs as u64;
         if let Some(storage) = &s.storage {
-            let _ = storage.start_hwtest_session(result.kind).and_then(|id| {
-                storage.stop_hwtest_session(id, &result)
-            });
+            let _ = storage
+                .start_hwtest_session(result.kind)
+                .and_then(|id| storage.stop_hwtest_session(id, &result));
         }
         changed = true;
     }
@@ -839,7 +839,8 @@ pub fn start_hwtest(s: &mut State, kind: TestKind, duration_secs: u64) {
     let Some(wake) = s.waker.clone() else { return };
     s.hwtest_state = TestState::Running;
     s.hwtest_result = None;
-    s.hwtest_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    s.hwtest_stop
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     let stop = s.hwtest_stop.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -852,7 +853,8 @@ pub fn start_hwtest(s: &mut State, kind: TestKind, duration_secs: u64) {
 
 /// Request an in-progress hardware test to stop.
 pub fn stop_hwtest(s: &mut State) {
-    s.hwtest_stop.store(false, std::sync::atomic::Ordering::Relaxed);
+    s.hwtest_stop
+        .store(false, std::sync::atomic::Ordering::Relaxed);
     s.hwtest_state = TestState::Cancelled;
 }
 

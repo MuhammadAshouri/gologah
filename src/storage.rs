@@ -1,7 +1,7 @@
 use crate::benchmark::{
     BenchmarkBundle, BenchmarkObservation, ComponentScoreObservation, FpsEstimate, FpsQuery,
 };
-use crate::hwtest::{TestKind, TestResult, TempSample};
+use crate::hwtest::{TempSample, TestKind, TestResult};
 use crate::monitor::Sample;
 use crate::steam::SteamGame;
 use anyhow::{Context, Result};

@@ -3,7 +3,7 @@
 
 use crate::{GameFilter, HISTORY, State, Tab, recompute};
 use gologah::hw::{CpuInfo, DiskInfo, GpuInfo, SystemInfo};
-use gologah::hwtest::{TestKind, TestResult, TestState, TempStatus};
+use gologah::hwtest::{TempStatus, TestKind, TestResult, TestState};
 use gologah::i18n::{self, Lang};
 use gologah::monitor::Sample;
 

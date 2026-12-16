@@ -2,13 +2,13 @@
 // then compare the results against standard safe ranges.
 
 use super::{page, scroller};
-use crate::style::{BODY_STRONG, H2, NUMBER, Pal, SMALL, SMALL_STRONG, button, card, label_value, pill};
-use crate::{start_hwtest, stop_hwtest, State, empty_note};
-use gologah::hwtest::{
-    self, standard_benchmarks, TestKind, TestResult, TestState, TempStatus,
+use crate::style::{
+    BODY_STRONG, H2, NUMBER, Pal, SMALL, SMALL_STRONG, button, card, label_value, pill,
 };
+use crate::{State, empty_note, start_hwtest, stop_hwtest};
+use gologah::hwtest::{self, TempStatus, TestKind, TestResult, TestState, standard_benchmarks};
 use gologah::i18n::{ltr, t};
-use rune::{Color, Direction, El, col, row, text, spacer};
+use rune::{Color, Direction, El, col, row, spacer, text};
 
 pub fn view(s: &State, p: &Pal) -> El {
     let kinds = [
@@ -24,13 +24,7 @@ pub fn view(s: &State, p: &Pal) -> El {
         .flex_wrap()
         .children(kinds.into_iter().map(|(kind, key)| {
             let active = selected_kind == kind;
-            button(
-                p,
-                key,
-                kind.label(),
-                active,
-            )
-            .on_press(move |s: &mut State| {
+            button(p, key, kind.label(), active).on_press(move |s: &mut State| {
                 s.hwtest_kind = kind;
             })
         }));
@@ -63,18 +57,13 @@ pub fn view(s: &State, p: &Pal) -> El {
 
     let running = s.hwtest_state == TestState::Running;
     let action = if running {
-        button(p, "hwtest-stop", t("توقف", "Stop"), false)
-            .on_press(stop_hwtest)
+        button(p, "hwtest-stop", t("توقف", "Stop"), false).on_press(stop_hwtest)
     } else if let Some(_result) = &s.hwtest_result {
         button(p, "hwtest-rerun", t("اجرا دوباره", "Run again"), true)
-            .on_press(move |s: &mut State| {
-                start_hwtest(s, s.hwtest_kind, s.hwtest_duration_secs)
-            })
+            .on_press(move |s: &mut State| start_hwtest(s, s.hwtest_kind, s.hwtest_duration_secs))
     } else {
         button(p, "hwtest-start", t("شروع تست", "Start test"), true)
-            .on_press(move |s: &mut State| {
-                start_hwtest(s, s.hwtest_kind, s.hwtest_duration_secs)
-            })
+            .on_press(move |s: &mut State| start_hwtest(s, s.hwtest_kind, s.hwtest_duration_secs))
     };
 
     let intro = card(p)
@@ -141,16 +130,22 @@ fn title(p: &Pal, title: &str, hint: &str) -> El {
 fn status_running_card(_p: &Pal) -> El {
     card(_p)
         .w_full()
-        .child(text(t("تست در حال اجرا", "Test running")).font(H2).color(_p.text))
         .child(
-            text(t("لطفاً صبر کنید… تست پردازنده، رم و دیسک را بار می‌زند.", "Please wait… the test is stressing the CPU, RAM and disk."))
-                .font(SMALL)
-                .color(_p.muted)
-                .wrap(),
+            text(t("تست در حال اجرا", "Test running"))
+                .font(H2)
+                .color(_p.text),
         )
         .child(
-            button(_p, "hwtest-stop-now", t("توقف فوری", "Stop now"), false)
-                .on_press(stop_hwtest),
+            text(t(
+                "لطفاً صبر کنید… تست پردازنده، رم و دیسک را بار می‌زند.",
+                "Please wait… the test is stressing the CPU, RAM and disk.",
+            ))
+            .font(SMALL)
+            .color(_p.muted)
+            .wrap(),
+        )
+        .child(
+            button(_p, "hwtest-stop-now", t("توقف فوری", "Stop now"), false).on_press(stop_hwtest),
         )
 }
 
@@ -182,58 +177,67 @@ fn status_result_card(p: &Pal, result: &TestResult) -> El {
     let test_ram = matches!(result.kind, TestKind::Ram | TestKind::Full);
     let test_disk = matches!(result.kind, TestKind::Disk | TestKind::Full);
 
-    let temp_detail = |bench: Option<&hwtest::TempBenchmark>, max: Option<f32>, avg: Option<f32>| -> El {
-        let mut c = col().w_full().gap(4.0);
-        if let Some(max) = max {
-            c = c.child(label_value(
-                p,
-                t("حداکثری", "Max"),
-                format!("{max:.1} °C"),
-            ));
-        }
-        if let Some(avg) = avg {
-            c = c.child(label_value(
-                p,
-                t("میانگین", "Avg"),
-                format!("{avg:.1} °C"),
-            ));
-        }
-        if let Some(b) = bench {
-            c = c.child(label_value(
-                p,
-                t("حد آمنة", "Safe limit"),
-                format!("{:.0} °C", b.warning),
-            ));
-        }
-        c
-    };
+    let temp_detail =
+        |bench: Option<&hwtest::TempBenchmark>, max: Option<f32>, avg: Option<f32>| -> El {
+            let mut c = col().w_full().gap(4.0);
+            if let Some(max) = max {
+                c = c.child(label_value(p, t("حداکثری", "Max"), format!("{max:.1} °C")));
+            }
+            if let Some(avg) = avg {
+                c = c.child(label_value(p, t("میانگین", "Avg"), format!("{avg:.1} °C")));
+            }
+            if let Some(b) = bench {
+                c = c.child(label_value(
+                    p,
+                    t("حد آمنة", "Safe limit"),
+                    format!("{:.0} °C", b.warning),
+                ));
+            }
+            c
+        };
 
     let cpu_section = card(p)
         .w_full()
         .child(text(t("پردازنده", "CPU")).font(SMALL_STRONG).color(p.text))
         .child(
-            row().w_full().gap(14.0).center_y()
+            row()
+                .w_full()
+                .gap(14.0)
+                .center_y()
                 .child(pill(cpu_status.label(), status_color(cpu_status, p)))
                 .child(spacer())
-                .child(text(format!("{:.0}%", result.max_cpu_util)).font(NUMBER).color(p.text)),
-        )
-        .child(temp_detail(cpu_bench, result.max_cpu_temp, result.avg_cpu_temp));
-
-    let gpu_section = result
-        .max_gpu_temp
-        .map(|max_gpu| {
-            let gpu_status = result.gpu_status.unwrap_or(TempStatus::Normal);
-            card(p)
-                .w_full()
-                .child(text(t("کارت گرافیک", "GPU")).font(SMALL_STRONG).color(p.text))
                 .child(
-                    row().w_full().gap(14.0).center_y()
-                        .child(pill(gpu_status.label(), status_color(gpu_status, p)))
-                        .child(spacer())
-                        .child(text("—").font(NUMBER).color(p.text)),
-                )
-                .child(temp_detail(gpu_bench, Some(max_gpu), result.avg_gpu_temp))
-        });
+                    text(format!("{:.0}%", result.max_cpu_util))
+                        .font(NUMBER)
+                        .color(p.text),
+                ),
+        )
+        .child(temp_detail(
+            cpu_bench,
+            result.max_cpu_temp,
+            result.avg_cpu_temp,
+        ));
+
+    let gpu_section = result.max_gpu_temp.map(|max_gpu| {
+        let gpu_status = result.gpu_status.unwrap_or(TempStatus::Normal);
+        card(p)
+            .w_full()
+            .child(
+                text(t("کارت گرافیک", "GPU"))
+                    .font(SMALL_STRONG)
+                    .color(p.text),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(14.0)
+                    .center_y()
+                    .child(pill(gpu_status.label(), status_color(gpu_status, p)))
+                    .child(spacer())
+                    .child(text("—").font(NUMBER).color(p.text)),
+            )
+            .child(temp_detail(gpu_bench, Some(max_gpu), result.avg_gpu_temp))
+    });
 
     let ram_section = test_ram.then(|| {
         let ram_status = if result.ram_ok {
@@ -245,7 +249,10 @@ fn status_result_card(p: &Pal, result: &TestResult) -> El {
             .w_full()
             .child(text(t("رم", "RAM")).font(SMALL_STRONG).color(p.text))
             .child(
-                row().w_full().gap(14.0).center_y()
+                row()
+                    .w_full()
+                    .gap(14.0)
+                    .center_y()
                     .child(pill(ram_status.label(), status_color(ram_status, p)))
                     .child(spacer())
                     .child(
@@ -266,7 +273,10 @@ fn status_result_card(p: &Pal, result: &TestResult) -> El {
             .w_full()
             .child(text(t("دیسک", "Disk")).font(SMALL_STRONG).color(p.text))
             .child(
-                row().w_full().gap(14.0).center_y()
+                row()
+                    .w_full()
+                    .gap(14.0)
+                    .center_y()
                     .child(pill(disk_status.label(), status_color(disk_status, p)))
                     .child(spacer())
                     .child(
@@ -280,7 +290,9 @@ fn status_result_card(p: &Pal, result: &TestResult) -> El {
             )
     });
 
-    let mut sections = col().w_full().gap(10.0)
+    let mut sections = col()
+        .w_full()
+        .gap(10.0)
         .child(text(status_label).font(BODY_STRONG).color(status_color_val))
         .child(cpu_section);
     if let Some(g) = gpu_section {
@@ -294,9 +306,15 @@ fn status_result_card(p: &Pal, result: &TestResult) -> El {
     }
 
     let advice = if passed {
-        t("دماها در حد مجاز باقی ماندند. سیستم پایدار است.", "Temperatures stayed within safe limits; the system is stable.")
+        t(
+            "دماها در حد مجاز باقی ماندند. سیستم پایدار است.",
+            "Temperatures stayed within safe limits; the system is stable.",
+        )
     } else {
-        t("دما در حد هشدار یا خطر رسید. خنک‌کننده را بررسی کنید.", "Temperature reached warning or critical levels; check your cooling.")
+        t(
+            "دما در حد هشدار یا خطر رسید. خنک‌کننده را بررسی کنید.",
+            "Temperature reached warning or critical levels; check your cooling.",
+        )
     };
 
     card(p)
@@ -327,20 +345,14 @@ fn history_card(s: &State, p: &Pal) -> El {
                 .radius(10.0)
                 .fill(p.card)
                 .border(1.0, p.border)
-                .child(
-                    pill(
-                        if passed {
-                            t("موفق", "Passed")
-                        } else {
-                            t("هشدار", "Warning")
-                        },
-                        if passed {
-                            p.ok
-                        } else {
-                            p.warn
-                        },
-                    )
-                )
+                .child(pill(
+                    if passed {
+                        t("موفق", "Passed")
+                    } else {
+                        t("هشدار", "Warning")
+                    },
+                    if passed { p.ok } else { p.warn },
+                ))
                 .child(
                     text(session.kind.label())
                         .font(SMALL)

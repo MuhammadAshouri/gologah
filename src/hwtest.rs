@@ -1,11 +1,11 @@
 // Hardware stress testing: load the CPU / RAM / disk while sampling
 // temperatures, then compare the results against standard safe ranges.
 
-use crate::i18n::t;
 use crate::analyze::Severity;
+use crate::i18n::t;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use sysinfo::{Components, System};
 
@@ -256,7 +256,9 @@ pub fn run_test(kind: TestKind, duration_secs: u64, stop: Arc<AtomicBool>) -> Te
     let deadline = start + Duration::from_secs(duration_secs);
     let mut cpu_threads: Vec<_> = Vec::new();
     if test_cpu {
-        cpu_threads = (0..std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))
+        cpu_threads = (0..std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1))
             .map(|_| {
                 let stop = stop.clone();
                 let end = deadline;
@@ -310,11 +312,15 @@ pub fn run_test(kind: TestKind, duration_secs: u64, stop: Arc<AtomicBool>) -> Te
     for t in cpu_threads {
         let _ = t.join();
     }
-    if let Some(handle) = ram_handle && let Ok((ok, mbps)) = handle.join() {
+    if let Some(handle) = ram_handle
+        && let Ok((ok, mbps)) = handle.join()
+    {
         ram_ok = ok;
         ram_mbps = mbps;
     }
-    if let Some(handle) = disk_handle && let Ok((ok, write_mbps, read_mbps)) = handle.join() {
+    if let Some(handle) = disk_handle
+        && let Ok((ok, write_mbps, read_mbps)) = handle.join()
+    {
         disk_ok = ok;
         disk_write_mbps = write_mbps;
         disk_read_mbps = read_mbps;
@@ -327,24 +333,12 @@ pub fn run_test(kind: TestKind, duration_secs: u64, stop: Arc<AtomicBool>) -> Te
     let gpu_count = samples.iter().filter(|s| s.gpu_temp.is_some()).count();
 
     let avg_cpu_temp = if cpu_count > 0 {
-        Some(
-            samples
-                .iter()
-                .filter_map(|s| s.cpu_temp)
-                .sum::<f32>()
-                / cpu_count as f32,
-        )
+        Some(samples.iter().filter_map(|s| s.cpu_temp).sum::<f32>() / cpu_count as f32)
     } else {
         None
     };
     let avg_gpu_temp = if gpu_count > 0 {
-        Some(
-            samples
-                .iter()
-                .filter_map(|s| s.gpu_temp)
-                .sum::<f32>()
-                / gpu_count as f32,
-        )
+        Some(samples.iter().filter_map(|s| s.gpu_temp).sum::<f32>() / gpu_count as f32)
     } else {
         None
     };
@@ -440,22 +434,27 @@ fn disk_stress(stop: Arc<AtomicBool>) -> (bool, f32, f32) {
     let mut write_mbps = 0.0f32;
     let mut read_mbps = 0.0f32;
     let mut ok = false;
-    if stop.load(Ordering::Relaxed) && let Ok(mut f) = std::fs::File::create(&path) {
-            let write_start = Instant::now();
-            let _ = std::io::Write::write_all(&mut f, &data);
-            let elapsed = write_start.elapsed().as_secs_f32();
-            if elapsed > 0.0 {
-                write_mbps = data.len() as f32 / elapsed / 1_000_000.0;
-            }
-            ok = true;
+    if stop.load(Ordering::Relaxed)
+        && let Ok(mut f) = std::fs::File::create(&path)
+    {
+        let write_start = Instant::now();
+        let _ = std::io::Write::write_all(&mut f, &data);
+        let elapsed = write_start.elapsed().as_secs_f32();
+        if elapsed > 0.0 {
+            write_mbps = data.len() as f32 / elapsed / 1_000_000.0;
+        }
+        ok = true;
     }
-    if stop.load(Ordering::Relaxed) && ok && let Ok(mut f) = std::fs::File::open(&path) {
-            let read_start = Instant::now();
-            let _ = std::io::copy(&mut f, &mut std::io::sink());
-            let elapsed = read_start.elapsed().as_secs_f32();
-            if elapsed > 0.0 {
-                read_mbps = data.len() as f32 / elapsed / 1_000_000.0;
-            }
+    if stop.load(Ordering::Relaxed)
+        && ok
+        && let Ok(mut f) = std::fs::File::open(&path)
+    {
+        let read_start = Instant::now();
+        let _ = std::io::copy(&mut f, &mut std::io::sink());
+        let elapsed = read_start.elapsed().as_secs_f32();
+        if elapsed > 0.0 {
+            read_mbps = data.len() as f32 / elapsed / 1_000_000.0;
+        }
     }
     let _ = std::fs::remove_file(&path);
     (ok, write_mbps, read_mbps)

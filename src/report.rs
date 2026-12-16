@@ -3,7 +3,7 @@
 use crate::analyze::{Analysis, Severity};
 use crate::games::{Evaluation, Status, installed::InstalledGame};
 use crate::hw::{SystemInfo, gib};
-use crate::hwtest::{TestKind, TestResult, TempStatus};
+use crate::hwtest::{TempStatus, TestKind, TestResult};
 use crate::i18n::{is_en, t};
 use crate::monitor::{Sample, Summary};
 use std::fmt::Write;
@@ -215,7 +215,11 @@ th{{color:var(--mut);font-weight:600}}.ltr{{direction:ltr;unicode-bidi:isolate}}
             TempStatus::Warm => "info",
             TempStatus::Normal | TempStatus::Cool => "ok",
         };
-        let status_text = if r.passed { "Test passed" } else { "Test completed with warnings" };
+        let status_text = if r.passed {
+            "Test passed"
+        } else {
+            "Test completed with warnings"
+        };
         let _ = write!(
             h,
             "<h2>{}</h2><div class=\"card f {c}\"><span class=\"tag {c}\">{kind_label}</span> {status}</div>",
@@ -234,7 +238,10 @@ th{{color:var(--mut);font-weight:600}}.ltr{{direction:ltr;unicode-bidi:isolate}}
         } else {
             t("نامشخص", "n/a")
         };
-        let disk_value = format!("W {:.0} / R {:.0} MiB/s", r.disk_write_mbps, r.disk_read_mbps);
+        let disk_value = format!(
+            "W {:.0} / R {:.0} MiB/s",
+            r.disk_write_mbps, r.disk_read_mbps
+        );
         let disk_advice = if r.disk_ok {
             t("عادی", "Normal")
         } else {
