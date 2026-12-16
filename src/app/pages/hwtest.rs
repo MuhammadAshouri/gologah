@@ -17,11 +17,7 @@ pub fn view(s: &State, p: &Pal) -> El {
         (TestKind::Disk, "hwtest-disk"),
         (TestKind::Full, "hwtest-full"),
     ];
-    let selected_kind = s
-        .hwtest_result
-        .as_ref()
-        .map(|r| r.kind)
-        .unwrap_or(TestKind::Cpu);
+    let selected_kind = s.hwtest_kind;
     let kind_controls = row()
         .w_full()
         .gap(8.0)
@@ -34,9 +30,8 @@ pub fn view(s: &State, p: &Pal) -> El {
                 kind.label(),
                 active,
             )
-            .on_press(move |_s: &mut State| {
-                // kind selection is purely visual; result kind comes from the
-                // last run. No state mutation needed here.
+            .on_press(move |s: &mut State| {
+                s.hwtest_kind = kind;
             })
         }));
 
@@ -50,11 +45,7 @@ pub fn view(s: &State, p: &Pal) -> El {
         .gap(8.0)
         .flex_wrap()
         .children(durations.into_iter().map(|(secs, label)| {
-            let active = s
-                .hwtest_result
-                .as_ref()
-                .map(|r| r.duration_secs as u64)
-                == Some(secs);
+            let active = s.hwtest_duration_secs == secs;
             button(
                 p,
                 match secs {
@@ -65,8 +56,8 @@ pub fn view(s: &State, p: &Pal) -> El {
                 label,
                 active,
             )
-            .on_press(move |_s: &mut State| {
-                // duration selection is visual only; the test uses a fixed 60s.
+            .on_press(move |s: &mut State| {
+                s.hwtest_duration_secs = secs;
             })
         }));
 
@@ -74,17 +65,15 @@ pub fn view(s: &State, p: &Pal) -> El {
     let action = if running {
         button(p, "hwtest-stop", t("توقف", "Stop"), false)
             .on_press(stop_hwtest)
-    } else if let Some(result) = &s.hwtest_result {
-        let rerun_kind = result.kind;
-        let rerun_dur = result.duration_secs as u64;
+    } else if let Some(_result) = &s.hwtest_result {
         button(p, "hwtest-rerun", t("اجرا دوباره", "Run again"), true)
             .on_press(move |s: &mut State| {
-                start_hwtest(s, rerun_kind, rerun_dur)
+                start_hwtest(s, s.hwtest_kind, s.hwtest_duration_secs)
             })
     } else {
         button(p, "hwtest-start", t("شروع تست", "Start test"), true)
             .on_press(move |s: &mut State| {
-                start_hwtest(s, selected_kind, 60)
+                start_hwtest(s, s.hwtest_kind, s.hwtest_duration_secs)
             })
     };
 

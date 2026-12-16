@@ -140,6 +140,8 @@ pub struct State {
     // Hardware stress test
     pub hwtest_state: TestState,
     pub hwtest_result: Option<TestResult>,
+    pub hwtest_kind: TestKind,
+    pub hwtest_duration_secs: u64,
     pub hwtest_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub hwtest_rx: Option<Receiver<TestResult>>,
 }
@@ -198,6 +200,8 @@ fn init() -> State {
         driver_rx: None,
         hwtest_state: TestState::Idle,
         hwtest_result: None,
+        hwtest_kind: TestKind::Cpu,
+        hwtest_duration_secs: 60,
         hwtest_stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         hwtest_rx: None,
     }
@@ -557,6 +561,8 @@ fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         s.hwtest_rx = None;
         s.hwtest_state = TestState::Completed;
         s.hwtest_result = Some(result.clone());
+        s.hwtest_kind = result.kind;
+        s.hwtest_duration_secs = result.duration_secs as u64;
         if let Some(storage) = &s.storage {
             let _ = storage.start_hwtest_session(result.kind).and_then(|id| {
                 storage.stop_hwtest_session(id, &result)
