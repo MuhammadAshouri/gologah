@@ -224,6 +224,22 @@ th{{color:var(--mut);font-weight:600}}.ltr{{direction:ltr;unicode-bidi:isolate}}
             kind_label = t("پردازنده، رم و دیسک", "CPU, RAM and disk"),
             status = esc(status_text)
         );
+        let ram_value = if r.ram_ok {
+            format!("{:.0} MiB/s", r.ram_mbps)
+        } else {
+            t("انجام نشد", "not run").to_string()
+        };
+        let ram_advice = if r.ram_ok {
+            t("عادی", "Normal")
+        } else {
+            t("نامشخص", "n/a")
+        };
+        let disk_value = format!("W {:.0} / R {:.0} MiB/s", r.disk_write_mbps, r.disk_read_mbps);
+        let disk_advice = if r.disk_ok {
+            t("عادی", "Normal")
+        } else {
+            t("نامشخص", "n/a")
+        };
         let _ = write!(
             h,
             r#"<div class="card"><div class="grid">
@@ -232,6 +248,8 @@ th{{color:var(--mut);font-weight:600}}.ltr{{direction:ltr;unicode-bidi:isolate}}
             <div class="card"><div class="k">{}</div><div class="v ltr">{:.1}</div><div class="mut">{}</div></div>
             <div class="card"><div class="k">{}</div><div class="v ltr">{:.1} °C</div><div class="mut">{}</div></div>
             <div class="card"><div class="k">{}</div><div class="v ltr">{:.1} °C</div><div class="mut">{}</div></div>
+            <div class="card"><div class="k">{}</div><div class="v ltr">{}</div><div class="mut">{}</div></div>
+            <div class="card"><div class="k">{}</div><div class="v ltr">{}</div><div class="mut">{}</div></div>
             </div></div>"#,
             t("حداکثر بار پردازنده", "Peak CPU load"),
             r.max_cpu_util,
@@ -263,6 +281,12 @@ th{{color:var(--mut);font-weight:600}}.ltr{{direction:ltr;unicode-bidi:isolate}}
                 Some(_) => t("عادی", "Normal"),
                 None => t("نامشخص", "n/a"),
             },
+            t("رم", "RAM"),
+            ram_value,
+            ram_advice,
+            t("دیسک", "Disk"),
+            disk_value,
+            disk_advice,
         );
     }
 

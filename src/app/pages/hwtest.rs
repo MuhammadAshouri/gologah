@@ -179,6 +179,8 @@ fn status_result_card(p: &Pal, result: &TestResult) -> El {
     let gpu_bench = benchmarks.iter().find(|b| b.component == "gpu");
 
     let cpu_status = result.cpu_status;
+    let test_ram = matches!(result.kind, TestKind::Ram | TestKind::Full);
+    let test_disk = matches!(result.kind, TestKind::Disk | TestKind::Full);
 
     let temp_detail = |bench: Option<&hwtest::TempBenchmark>, max: Option<f32>, avg: Option<f32>| -> El {
         let mut c = col().w_full().gap(4.0);
@@ -233,11 +235,62 @@ fn status_result_card(p: &Pal, result: &TestResult) -> El {
                 .child(temp_detail(gpu_bench, Some(max_gpu), result.avg_gpu_temp))
         });
 
+    let ram_section = test_ram.then(|| {
+        let ram_status = if result.ram_ok {
+            TempStatus::Normal
+        } else {
+            TempStatus::Critical
+        };
+        card(p)
+            .w_full()
+            .child(text(t("رم", "RAM")).font(SMALL_STRONG).color(p.text))
+            .child(
+                row().w_full().gap(14.0).center_y()
+                    .child(pill(ram_status.label(), status_color(ram_status, p)))
+                    .child(spacer())
+                    .child(
+                        text(format!("{:.0} MiB/s", result.ram_mbps))
+                            .font(NUMBER)
+                            .color(p.text),
+                    ),
+            )
+    });
+
+    let disk_section = test_disk.then(|| {
+        let disk_status = if result.disk_ok {
+            TempStatus::Normal
+        } else {
+            TempStatus::Critical
+        };
+        card(p)
+            .w_full()
+            .child(text(t("دیسک", "Disk")).font(SMALL_STRONG).color(p.text))
+            .child(
+                row().w_full().gap(14.0).center_y()
+                    .child(pill(disk_status.label(), status_color(disk_status, p)))
+                    .child(spacer())
+                    .child(
+                        text(format!(
+                            "W {:.0} / R {:.0} MiB/s",
+                            result.disk_write_mbps, result.disk_read_mbps
+                        ))
+                        .font(NUMBER)
+                        .color(p.text),
+                    ),
+            )
+    });
+
     let mut sections = col().w_full().gap(10.0)
         .child(text(status_label).font(BODY_STRONG).color(status_color_val))
         .child(cpu_section);
     if let Some(g) = gpu_section {
         sections = sections.child(g);
+    }
+    if let Some(r) = ram_section {
+        sections = sections.child(r);
+    }
+    if let Some(d) = disk_section {
+        sections = sections.child(d);
     }
 
     let advice = if passed {

@@ -195,6 +195,11 @@ pub struct TestResult {
     pub max_cpu_util: f32,
     pub cpu_status: TempStatus,
     pub gpu_status: Option<TempStatus>,
+    pub ram_ok: bool,
+    pub ram_mbps: f32,
+    pub disk_ok: bool,
+    pub disk_write_mbps: f32,
+    pub disk_read_mbps: f32,
     pub passed: bool,
 }
 
@@ -237,27 +242,41 @@ pub fn run_test(kind: TestKind, duration_secs: u64, stop: Arc<AtomicBool>) -> Te
     let mut max_cpu_temp: Option<f32> = None;
     let mut max_gpu_temp: Option<f32> = None;
     let mut max_cpu_util = 0.0f32;
+    let mut ram_ok = false;
+    let mut ram_mbps = 0.0f32;
+    let mut disk_ok = false;
+    let mut disk_write_mbps = 0.0f32;
+    let mut disk_read_mbps = 0.0f32;
 
-    // Kick off CPU load on all available threads.
+    let test_cpu = matches!(kind, TestKind::Cpu | TestKind::Full);
+    let test_ram = matches!(kind, TestKind::Ram | TestKind::Full);
+    let test_disk = matches!(kind, TestKind::Disk | TestKind::Full);
+
+    // Kick off CPU load on all available threads (only for the CPU/full test).
     let deadline = start + Duration::from_secs(duration_secs);
-    let cpu_threads: Vec<_> = (0..std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))
-        .map(|_| {
-            let stop = stop.clone();
-            let end = deadline;
-            std::thread::spawn(move || cpu_stress(stop, end))
-        })
-        .collect();
+    let mut cpu_threads: Vec<_> = Vec::new();
+    if test_cpu {
+        cpu_threads = (0..std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))
+            .map(|_| {
+                let stop = stop.clone();
+                let end = deadline;
+                std::thread::spawn(move || cpu_stress(stop, end))
+            })
+            .collect();
+    }
 
     // RAM load.
-    if matches!(kind, TestKind::Ram | TestKind::Full) {
+    let mut ram_handle: Option<std::thread::JoinHandle<(bool, f32)>> = None;
+    if test_ram {
         let stop = stop.clone();
-        std::thread::spawn(move || ram_stress(stop));
+        ram_handle = Some(std::thread::spawn(move || ram_stress(stop)));
     }
 
     // Disk load.
-    if matches!(kind, TestKind::Disk | TestKind::Full) {
+    let mut disk_handle: Option<std::thread::JoinHandle<(bool, f32, f32)>> = None;
+    if test_disk {
         let stop = stop.clone();
-        std::thread::spawn(move || disk_stress(stop));
+        disk_handle = Some(std::thread::spawn(move || disk_stress(stop)));
     }
 
     // Sample temperatures every 500 ms until the deadline or a stop request.
@@ -290,6 +309,15 @@ pub fn run_test(kind: TestKind, duration_secs: u64, stop: Arc<AtomicBool>) -> Te
     stop.store(false, Ordering::Relaxed);
     for t in cpu_threads {
         let _ = t.join();
+    }
+    if let Some(handle) = ram_handle && let Ok((ok, mbps)) = handle.join() {
+        ram_ok = ok;
+        ram_mbps = mbps;
+    }
+    if let Some(handle) = disk_handle && let Ok((ok, write_mbps, read_mbps)) = handle.join() {
+        disk_ok = ok;
+        disk_write_mbps = write_mbps;
+        disk_read_mbps = read_mbps;
     }
 
     let ended_at = timestamp_now();
@@ -335,8 +363,10 @@ pub fn run_test(kind: TestKind, duration_secs: u64, stop: Arc<AtomicBool>) -> Te
             .unwrap_or(TempStatus::Normal)
     });
 
-    let passed = cpu_status.severity() <= Severity::Warn
-        && gpu_status.is_none_or(|s| s.severity() <= Severity::Warn);
+    let passed = (!test_cpu || cpu_status.severity() <= Severity::Warn)
+        && gpu_status.is_none_or(|s| s.severity() <= Severity::Warn)
+        && (!test_ram || ram_ok)
+        && (!test_disk || disk_ok);
 
     TestResult {
         id: 0, // assigned by storage
@@ -352,6 +382,11 @@ pub fn run_test(kind: TestKind, duration_secs: u64, stop: Arc<AtomicBool>) -> Te
         max_cpu_util,
         cpu_status,
         gpu_status,
+        ram_ok,
+        ram_mbps,
+        disk_ok,
+        disk_write_mbps,
+        disk_read_mbps,
         passed,
     }
 }
@@ -375,34 +410,55 @@ fn cpu_stress(stop: Arc<AtomicBool>, end: Instant) {
     }
 }
 
-fn ram_stress(stop: Arc<AtomicBool>) {
-    // Allocate and touch ~512 MiB to pressure RAM.
+fn ram_stress(stop: Arc<AtomicBool>) -> (bool, f32) {
+    // Allocate and touch ~512 MiB to pressure RAM; report effective bandwidth.
     let size = 512 * 1024 * 1024;
     let mut buf = vec![0u8; size];
     let mut i = 0usize;
+    let mut touched: u64 = 0;
+    let start = Instant::now();
     while stop.load(Ordering::Relaxed) {
         buf[i] = buf[i].wrapping_add(1);
+        touched += 4096;
         i = (i.wrapping_add(4096)) % size;
     }
+    let elapsed = start.elapsed().as_secs_f32();
+    let mbps = if elapsed > 0.0 {
+        touched as f32 / elapsed / 1_000_000.0
+    } else {
+        0.0
+    };
     std::hint::black_box(&buf);
     drop(buf);
+    (true, mbps)
 }
 
-fn disk_stress(stop: Arc<AtomicBool>) {
-    // Write and read a temporary file to exercise disk I/O.
+fn disk_stress(stop: Arc<AtomicBool>) -> (bool, f32, f32) {
+    // Write and read a temporary file to exercise disk I/O; report throughput.
     let path = std::env::temp_dir().join("gologah-hwtest-disk.bin");
     let data = vec![0xAu8; 64 * 1024 * 1024]; // 64 MiB
-    if stop.load(Ordering::Relaxed)
-        && let Ok(mut f) = std::fs::File::create(&path)
-    {
-        let _ = std::io::Write::write_all(&mut f, &data);
+    let mut write_mbps = 0.0f32;
+    let mut read_mbps = 0.0f32;
+    let mut ok = false;
+    if stop.load(Ordering::Relaxed) && let Ok(mut f) = std::fs::File::create(&path) {
+            let write_start = Instant::now();
+            let _ = std::io::Write::write_all(&mut f, &data);
+            let elapsed = write_start.elapsed().as_secs_f32();
+            if elapsed > 0.0 {
+                write_mbps = data.len() as f32 / elapsed / 1_000_000.0;
+            }
+            ok = true;
     }
-    if stop.load(Ordering::Relaxed)
-        && let Ok(mut f) = std::fs::File::open(&path)
-    {
-        let _ = std::io::copy(&mut f, &mut std::io::sink());
+    if stop.load(Ordering::Relaxed) && ok && let Ok(mut f) = std::fs::File::open(&path) {
+            let read_start = Instant::now();
+            let _ = std::io::copy(&mut f, &mut std::io::sink());
+            let elapsed = read_start.elapsed().as_secs_f32();
+            if elapsed > 0.0 {
+                read_mbps = data.len() as f32 / elapsed / 1_000_000.0;
+            }
     }
     let _ = std::fs::remove_file(&path);
+    (ok, write_mbps, read_mbps)
 }
 
 fn read_cpu_temp(comps: &Components) -> Option<f32> {

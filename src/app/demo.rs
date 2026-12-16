@@ -202,6 +202,11 @@ fn hwtest_scene(s: &mut State, english: bool) {
         max_cpu_util: 91.0,
         cpu_status: TempStatus::Normal,
         gpu_status: Some(TempStatus::Normal),
+        ram_ok: true,
+        ram_mbps: 4500.0,
+        disk_ok: true,
+        disk_write_mbps: 320.0,
+        disk_read_mbps: 480.0,
         passed: true,
     });
 }
