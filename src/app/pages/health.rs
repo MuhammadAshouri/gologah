@@ -2,7 +2,7 @@
 // shown in a grid. No live stress tests.
 use super::{page, scroller};
 use crate::style::{H2, Pal, SMALL, SMALL_STRONG, card, label_value, meter, pill};
-use crate::{empty_note, State};
+use crate::{State, empty_note};
 use gologah::hw::gib;
 use gologah::i18n::t;
 use rune::{Color, El, col, icon, row, spacer, text};
@@ -81,8 +81,14 @@ impl Health {
     fn advice(self) -> &'static str {
         match self {
             Health::Healthy => t("بدون مشکل.", "No issues."),
-            Health::Good => t("وضعیت خوب است، نظارت کنید.", "Good condition; keep monitoring."),
-            Health::Warning => t("به زودی ممکن است مشکل ایجاد کند.", "May start causing issues soon."),
+            Health::Good => t(
+                "وضعیت خوب است، نظارت کنید.",
+                "Good condition; keep monitoring.",
+            ),
+            Health::Warning => t(
+                "به زودی ممکن است مشکل ایجاد کند.",
+                "May start causing issues soon.",
+            ),
             Health::Critical => t("نیاز به اقدام فوری دارد.", "Needs immediate attention."),
         }
     }
@@ -92,7 +98,10 @@ pub fn view(s: &State, p: &Pal) -> El {
     let Some(sys) = &s.sys else {
         return empty_note(
             p,
-            t("هنوز سخت‌افزار شناسایی نشده است", "Hardware detection hasn't finished"),
+            t(
+                "هنوز سخت‌افزار شناسایی نشده است",
+                "Hardware detection hasn't finished",
+            ),
         );
     };
 
@@ -125,7 +134,9 @@ pub fn view(s: &State, p: &Pal) -> El {
         .w_full()
         .gap(10.0)
         .flex_wrap()
-        .child(ram_card(p, ram_total, ram_used, ram_free, ram_pct, ram_health))
+        .child(ram_card(
+            p, ram_total, ram_used, ram_free, ram_pct, ram_health,
+        ))
         .child(hdd_card(sys, p))
         .child(ssd_card(sys, p));
     scroller(
@@ -134,7 +145,13 @@ pub fn view(s: &State, p: &Pal) -> El {
     )
 }
 
-fn component_card(p: &Pal, icon_def: &'static rune::Icon, label: &str, health: Health, body: El) -> El {
+fn component_card(
+    p: &Pal,
+    icon_def: &'static rune::Icon,
+    label: &str,
+    health: Health,
+    body: El,
+) -> El {
     card(p)
         .padding(16.0)
         .gap(10.0)
@@ -148,10 +165,7 @@ fn component_card(p: &Pal, icon_def: &'static rune::Icon, label: &str, health: H
                 .center_y()
                 .child(icon(icon_def, 20.0).color(health.color(p)))
                 .child(spacer())
-                .child(
-                    pill(health.label(), health.color(p))
-                        .key("health-pill"),
-                ),
+                .child(pill(health.label(), health.color(p)).key("health-pill")),
         )
         .child(text(label).font(SMALL_STRONG).color(p.text))
         .child(body)
@@ -169,9 +183,21 @@ fn ram_card(p: &Pal, total: u64, used: u64, free: u64, pct: f32, health: Health)
     let body = col()
         .w_full()
         .gap(6.0)
-        .child(label_value(p, t("کل", "Total"), format!("{:.0} GB", gib(total))))
-        .child(label_value(p, t("در حال استفاده", "Used"), format!("{:.0} GB", gib(used))))
-        .child(label_value(p, t("خالی", "Free"), format!("{:.0} GB", gib(free))))
+        .child(label_value(
+            p,
+            t("کل", "Total"),
+            format!("{:.0} GB", gib(total)),
+        ))
+        .child(label_value(
+            p,
+            t("در حال استفاده", "Used"),
+            format!("{:.0} GB", gib(used)),
+        ))
+        .child(label_value(
+            p,
+            t("خالی", "Free"),
+            format!("{:.0} GB", gib(free)),
+        ))
         .child(label_value(p, t("استفاده", "Usage"), format!("{pct:.0}%")))
         .child(meter(p, pct.clamp(0.0, 100.0), health.color(p)));
     component_card(p, &RAM_ICON, t("رم", "RAM"), health, body)
@@ -189,8 +215,16 @@ fn disk_card(
         .w_full()
         .gap(6.0)
         .child(label_value(p, t("نقطه اتصال", "Mount"), d.mount.clone()))
-        .child(label_value(p, t("حجم کل", "Total"), format!("{:.0} GB", gib(d.total_bytes))))
-        .child(label_value(p, t("خالی", "Free"), format!("{:.0} GB", gib(d.available_bytes))))
+        .child(label_value(
+            p,
+            t("حجم کل", "Total"),
+            format!("{:.0} GB", gib(d.total_bytes)),
+        ))
+        .child(label_value(
+            p,
+            t("خالی", "Free"),
+            format!("{:.0} GB", gib(d.available_bytes)),
+        ))
         .child(label_value(
             p,
             t("percent_free", "percent_free"),
@@ -204,9 +238,19 @@ fn hdd_card(sys: &gologah::hw::SystemInfo, p: &Pal) -> El {
     match sys.disks.iter().find(|d| d.kind == "HDD") {
         Some(d) => {
             let free_pct = d.available_bytes as f64 / d.total_bytes.max(1) as f64 * 100.0;
-            disk_card(p, &HDD_ICON, t("هارد دیسک", "HDD"), d, Health::from_disk_free(free_pct as f32))
+            disk_card(
+                p,
+                &HDD_ICON,
+                t("هارد دیسک", "HDD"),
+                d,
+                Health::from_disk_free(free_pct as f32),
+            )
         }
-        None => empty_card(p, t("هارد دیسک", "HDD"), t("هارد دیسک پیدا نشد", "No HDD found")),
+        None => empty_card(
+            p,
+            t("هارد دیسک", "HDD"),
+            t("هارد دیسک پیدا نشد", "No HDD found"),
+        ),
     }
 }
 
@@ -214,9 +258,19 @@ fn ssd_card(sys: &gologah::hw::SystemInfo, p: &Pal) -> El {
     match sys.disks.iter().find(|d| d.kind == "SSD") {
         Some(d) => {
             let free_pct = d.available_bytes as f64 / d.total_bytes.max(1) as f64 * 100.0;
-            disk_card(p, &SSD_ICON, t("اس اس دی", "SSD"), d, Health::from_disk_free(free_pct as f32))
+            disk_card(
+                p,
+                &SSD_ICON,
+                t("اس اس دی", "SSD"),
+                d,
+                Health::from_disk_free(free_pct as f32),
+            )
         }
-        None => empty_card(p, t("اس اس دی", "SSD"), t("اس اس دی پیدا نشد", "No SSD found")),
+        None => empty_card(
+            p,
+            t("اس اس دی", "SSD"),
+            t("اس اس دی پیدا نشد", "No SSD found"),
+        ),
     }
 }
 

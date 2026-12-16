@@ -146,12 +146,12 @@ pub struct State {
     pub hwtest_duration_secs: u64,
     pub hwtest_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub hwtest_rx: Option<Receiver<TestResult>>,
-	// "More features" dropdown (shown after Settings when the menu bar is full).
-	pub features_open: bool,
-	// Live RAM usage for the health page, refreshed once a second.
-	pub health_mem_used: u64,
-	pub health_mem_tick: Instant,
-    }
+    // "More features" dropdown (shown after Settings when the menu bar is full).
+    pub features_open: bool,
+    // Live RAM usage for the health page, refreshed once a second.
+    pub health_mem_used: u64,
+    pub health_mem_tick: Instant,
+}
 
 fn init() -> State {
     let settings = settings::load();
@@ -1285,15 +1285,12 @@ fn header(s: &State, p: &style::Pal, kit: &Kit, layer: &mut Vec<El>) -> El {
                             {
                                 start_apps_scan(s);
                             }
-                            if s.tab == Tab::Drivers
-                                && s.drivers.is_empty()
-                                && !s.drivers_loading
-                            {
+                            if s.tab == Tab::Drivers && s.drivers.is_empty() && !s.drivers_loading {
                                 start_drivers_scan(s);
                             }
                         })
                         .build(kit, layer)
-                })
+                }),
         )
         .child(lang)
 }
